@@ -7,7 +7,8 @@ const OVERPASS = [
   'https://overpass.private.coffee/api/interpreter',
   'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
 ];
-const VERSION = 'v3 · 19/12/2026';
+const VERSION = 'v4 · 19/12/2026';
+const CONTOUR = 'https://cdn.jsdelivr.net/npm/maplibre-contour@0.2.0/+esm';
 const DEM = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png';
 const ESTILO = 'https://tiles.openfreemap.org/styles/liberty';
 
@@ -181,6 +182,11 @@ async function prepararZona() {
       progreso(`Descargando ${nombre} de OpenStreetMap (${i + 1}/3)…`, f);
       elementos.push(...await overpass(C.overpassFeaturesQuery(bbox, parte), nombre, (m) => progreso(`${nombre}: servidor ocupado (${m})…`, f)));
     }
+    let caminos = [], notaCaminos = '';
+    try {
+      progreso('Descargando senderos y su dificultad (4/4)…', 0.38);
+      caminos = C.caminosDe(await overpass(C.overpassCaminosQuery(bbox), 'los senderos', (m) => progreso(`senderos: servidor ocupado (${m})…`, 0.38)));
+    } catch { notaCaminos = ' No se pudo descargar la dificultad de los senderos; se ven los del mapa base.'; }
     const vistos = new Set();
     const capas = C.buildFeatures(elementos.filter((el) => { const k = `${el.type}/${el.id}`; if (vistos.has(k)) return false; vistos.add(k); return true; }));
 
@@ -216,7 +222,7 @@ async function prepararZona() {
     const zona = {
       id: `z${fecha.getTime()}`,
       nombre: `${regiones.join(' / ')} · ${fecha.toLocaleDateString('es')}`,
-      creada: fecha.toISOString(), bbox, grid: g, celdas, refugios: capas.huts,
+      creada: fecha.toISOString(), bbox, grid: g, celdas, refugios: capas.huts, caminos,
       resumen: { protegidos: capas.protected.length, bosques: capas.forest.length, refugios: capas.huts.length },
     };
     await dbPut(zona);
@@ -224,7 +230,7 @@ async function prepararZona() {
     pintar();
     await precargarMapaBase(bbox);
     progreso('');
-    aviso(`Zona guardada: ${N.toLocaleString('es')} celdas, ${capas.huts.length} refugios. Ya funciona sin conexión.`);
+    aviso(`Zona guardada: ${N.toLocaleString('es')} celdas, ${capas.huts.length} refugios, ${caminos.length.toLocaleString('es')} tramos de sendero. Ya funciona sin conexión.${notaCaminos}`);
   } catch (err) {
     progreso('');
     aviso(err.name === 'AbortError' ? 'La descarga tardó demasiado. Prueba con una zona más pequeña.' : (err.message || 'No se pudo preparar la zona.'));
@@ -257,6 +263,10 @@ function pintar() {
   map.getSource('refugios')?.setData({
     type: 'FeatureCollection',
     features: zonas.flatMap((z) => z.refugios.map((h) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [h.lon, h.lat] }, properties: { name: h.name, type: h.type } }))),
+  });
+  map.getSource('caminos')?.setData({
+    type: 'FeatureCollection',
+    features: zonas.flatMap((z) => (z.caminos || []).map((c) => ({ type: 'Feature', geometry: { type: 'LineString', coordinates: c.c }, properties: { g: c.g, n: c.n } }))),
   });
   $('vacio').hidden = zonas.length > 0;
 }
@@ -305,12 +315,67 @@ function listarZonas() {
   $('zonas').hidden = false;
 }
 
+// ---------- Senderos y curvas de nivel ----------
+const ANCHO = (f) => ['interpolate', ['linear'], ['zoom'], 11, 0.8 * f, 14, 2 * f, 17, 4 * f];
+const ESTILO_CAMINO = [
+  { id: 'pista', nombre: 'Pista', grados: ['pista'], color: '#8d5a2b', dash: null, f: 1 },
+  { id: 'sendero', nombre: 'Sendero sin grado', grados: ['sendero'], color: '#3d3d3d', dash: [1.5, 1.5], f: 0.9 },
+  { id: 't1', nombre: 'Senderismo (T1)', grados: ['T1'], color: '#c62828', dash: null, f: 1 },
+  { id: 't23', nombre: 'Montaña (T2–T3)', grados: ['T2', 'T3'], color: '#c62828', dash: [2.5, 1.2], f: 1.1 },
+  { id: 't456', nombre: 'Alpino (T4–T6)', grados: ['T4', 'T5', 'T6'], color: '#1e5bb8', dash: [2.5, 1.2], f: 1.1 },
+  { id: 'vf', nombre: 'Vía ferrata', grados: ['VF'], color: '#6a1b9a', dash: [0.6, 1.2], f: 1.3 },
+];
+
+function capasSenderos(antes) {
+  // Senderos del mapa base (en cualquier sitio, también sin preparar la zona)
+  const base = { type: 'line', source: 'openmaptiles', 'source-layer': 'transportation', minzoom: 12 };
+  map.addLayer({ ...base, id: 'sendas-base', filter: ['==', ['get', 'class'], 'path'], paint: { 'line-color': '#b3261e', 'line-width': ANCHO(0.8), 'line-dasharray': [2, 1.5], 'line-opacity': 0.85 } }, antes);
+  map.addLayer({ ...base, id: 'pistas-base', filter: ['==', ['get', 'class'], 'track'], paint: { 'line-color': '#8d5a2b', 'line-width': ANCHO(0.8), 'line-opacity': 0.85 } }, antes);
+  // Senderos de la zona preparada, con su dificultad SAC
+  map.addSource('caminos', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+  map.addLayer({ id: 'caminos-halo', type: 'line', source: 'caminos', minzoom: 11, paint: { 'line-color': '#ffffff', 'line-opacity': 0.8, 'line-width': ANCHO(2.2) } }, antes);
+  for (const e of ESTILO_CAMINO) {
+    map.addLayer({
+      id: `caminos-${e.id}`, type: 'line', source: 'caminos', minzoom: 11,
+      filter: ['in', ['get', 'g'], ['literal', e.grados]],
+      layout: { 'line-cap': e.dash ? 'butt' : 'round', 'line-join': 'round' },
+      paint: { 'line-color': e.color, 'line-width': ANCHO(e.f), ...(e.dash ? { 'line-dasharray': e.dash } : {}) },
+    }, antes);
+  }
+  map.addLayer({
+    id: 'caminos-nombre', type: 'symbol', source: 'caminos', minzoom: 14, filter: ['!=', ['get', 'n'], ''],
+    layout: { 'symbol-placement': 'line', 'text-field': ['get', 'n'], 'text-size': 11, 'text-font': ['Noto Sans Regular'] },
+    paint: { 'text-color': '#5a1410', 'text-halo-color': '#fff', 'text-halo-width': 1.5 },
+  });
+}
+
+async function curvasDeNivel(antes) {
+  try {
+    const mod = await import(CONTOUR);
+    const mlc = mod.default || mod;
+    const dem = new mlc.DemSource({ url: DEM, encoding: 'terrarium', maxzoom: 12, worker: true });
+    dem.setupMaplibre(maplibregl);
+    map.addSource('curvas', {
+      type: 'vector', maxzoom: 15,
+      tiles: [dem.contourProtocolUrl({ thresholds: { 11: [200, 1000], 12: [100, 500], 13: [50, 250], 14: [20, 100], 15: [10, 50] }, elevationKey: 'ele', levelKey: 'level', contourLayer: 'contours' })],
+    });
+    map.addLayer({ id: 'curvas', type: 'line', source: 'curvas', 'source-layer': 'contours', paint: { 'line-color': '#9c6b3c', 'line-opacity': ['match', ['get', 'level'], 1, 0.6, 0.35], 'line-width': ['match', ['get', 'level'], 1, 1.1, 0.6] } }, antes);
+    map.addLayer({
+      id: 'curvas-cota', type: 'symbol', source: 'curvas', 'source-layer': 'contours', minzoom: 13, filter: ['>', ['get', 'level'], 0],
+      layout: { 'symbol-placement': 'line', 'text-field': ['concat', ['number-format', ['get', 'ele'], {}], ' m'], 'text-size': 10, 'text-font': ['Noto Sans Regular'] },
+      paint: { 'text-color': '#7a5230', 'text-halo-color': '#fff', 'text-halo-width': 1 },
+    }, antes);
+  } catch (e) { console.warn('Curvas de nivel no disponibles', e); }
+}
+
 // ---------- Arranque ----------
 async function iniciar() {
   rules = await (await fetch('rules.json')).json();
   zonas = (await dbAll().catch(() => [])) || [];
   $('fecha').value = new Date().toLocaleDateString('sv');
-  $('leyenda-lista').innerHTML = Object.values(C.ESTADOS).map((e) => `<li><i style="background:${e.color}"></i>${esc(e.nombre)}</li>`).join('') + '<li><i class="tenue"></i>Terreno no apto</li>';
+  $('leyenda-lista').innerHTML = Object.values(C.ESTADOS).map((e) => `<li><i style="background:${e.color}"></i>${esc(e.nombre)}</li>`).join('') + '<li><i class="tenue"></i>Terreno no apto</li>'
+    + '<li class="sub">Senderos</li>'
+    + ESTILO_CAMINO.slice().reverse().map((e) => `<li><i class="linea" style="border-top:3px ${e.dash ? 'dashed' : 'solid'} ${e.color}"></i>${esc(e.nombre)}</li>`).join('');
   for (const b of document.querySelectorAll('[data-modo]')) b.setAttribute('aria-pressed', b.dataset.modo === modalidad);
 
   const centro = JSON.parse(localGet('vista') || 'null') || { c: [11.4, 47.35], z: 10 };
@@ -333,6 +398,8 @@ async function iniciar() {
       },
     }, primeraEtiqueta);
     map.addLayer({ id: 'celda-sel', type: 'line', source: 'celdas', filter: ['==', ['get', 'k'], -1], paint: { 'line-color': '#111', 'line-width': 2.5 } });
+    capasSenderos(primeraEtiqueta);
+    curvasDeNivel('sendas-base');
     map.addSource('refugios', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
     map.addLayer({ id: 'refugios', type: 'circle', source: 'refugios', paint: { 'circle-radius': 5, 'circle-color': '#fff', 'circle-stroke-color': '#17332b', 'circle-stroke-width': 2 } });
     map.addLayer({ id: 'refugios-nombre', type: 'symbol', source: 'refugios', minzoom: 12, layout: { 'text-field': ['get', 'name'], 'text-size': 12, 'text-offset': [0, 1.1], 'text-anchor': 'top', 'text-font': ['Noto Sans Regular'] }, paint: { 'text-color': '#17332b', 'text-halo-color': '#fff', 'text-halo-width': 1.5 } });

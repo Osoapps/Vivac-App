@@ -288,6 +288,31 @@ export function overpassFeaturesQuery([w, s, e, n], parte) {
   return `[out:json][timeout:90];\n(\n  ${q}\n);\nout geom;`;
 }
 
+// Senderos con dificultad (consulta opcional, aparte).
+export function overpassCaminosQuery([w, s, e, n]) {
+  const b = `${s},${w},${n},${e}`;
+  return `[out:json][timeout:90];\nway["highway"~"^(path|footway|track|steps|via_ferrata|bridleway)$"](${b});\nout geom;`;
+}
+
+const SAC = { hiking: 'T1', mountain_hiking: 'T2', demanding_mountain_hiking: 'T3', alpine_hiking: 'T4', demanding_alpine_hiking: 'T5', difficult_alpine_hiking: 'T6' };
+export const GRADOS = {
+  T1: 'Senderismo (T1)', T2: 'Montaña (T2)', T3: 'Montaña exigente (T3)', T4: 'Alpino (T4)', T5: 'Alpino exigente (T5)', T6: 'Alpino difícil (T6)',
+  VF: 'Vía ferrata', pista: 'Pista', sendero: 'Sendero sin dificultad indicada',
+};
+export function gradoCamino(t = {}) {
+  if (t.highway === 'via_ferrata') return 'VF';
+  if (SAC[t.sac_scale]) return SAC[t.sac_scale];
+  if (t.highway === 'track') return 'pista';
+  return 'sendero';
+}
+
+// Elementos Overpass -> líneas compactas [{c:[[lon,lat],...], g, n}]
+export function caminosDe(elements) {
+  const r5 = (v) => Math.round(v * 1e5) / 1e5;
+  return elements.filter((el) => el.type === 'way' && el.geometry?.length > 1)
+    .map((el) => ({ c: el.geometry.filter(Boolean).map((p) => [r5(p.lon), r5(p.lat)]), g: gradoCamino(el.tags), n: el.tags?.name || el.tags?.ref || '' }));
+}
+
 // Región a partir del nombre de estado/land devuelto por Nominatim u OSM.
 export function regionIdFromName(name, rules) {
   if (!name) return 'otra';
