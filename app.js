@@ -2,7 +2,11 @@ import * as C from './core.js';
 
 const CELDA_M = 250;            // tamaño de celda
 const MAX_KM2 = 600;            // zona máxima por preparación
-const OVERPASS = 'https://overpass-api.de/api/interpreter';
+const OVERPASS = [
+  'https://overpass-api.de/api/interpreter',
+  'https://overpass.private.coffee/api/interpreter',
+  'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
+];
 const DEM = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png';
 const ESTILO = 'https://tiles.openfreemap.org/styles/liberty';
 
@@ -52,18 +56,31 @@ function aviso(texto) {
 const pausa = () => new Promise((r) => setTimeout(r, 0));
 
 // ---------- Red ----------
-async function overpass(q, etiqueta) {
-  const ctl = new AbortController();
-  const to = setTimeout(() => ctl.abort(), 180000);
-  try {
-    const r = await fetch(OVERPASS, {
-      method: 'POST', body: 'data=' + encodeURIComponent(q), signal: ctl.signal,
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    });
-    if (r.status === 429 || r.status === 504) throw new Error(`Overpass está saturado (${r.status}). Espera un minuto y repite.`);
-    if (!r.ok) throw new Error(`Overpass respondió ${r.status} al pedir ${etiqueta}.`);
-    return (await r.json()).elements || [];
-  } finally { clearTimeout(to); }
+// Prueba varios servidores de Overpass y reintenta si están saturados.
+async function overpass(q, etiqueta, onIntento) {
+  let ultimo = '';
+  for (let ronda = 0; ronda < 2; ronda++) {
+    for (const url of OVERPASS) {
+      const ctl = new AbortController();
+      const to = setTimeout(() => ctl.abort(), 180000);
+      try {
+        const r = await fetch(url, {
+          method: 'POST', body: 'data=' + encodeURIComponent(q), signal: ctl.signal,
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        });
+        if (r.ok) {
+          const j = await r.json();
+          if (j.remark && /runtime error|timed out|out of memory/i.test(j.remark)) { ultimo = `${new URL(url).hostname}: ${j.remark}`; }
+          else return j.elements || [];
+        } else ultimo = `${new URL(url).hostname} respondió ${r.status}`;
+      } catch (e) {
+        ultimo = `${new URL(url).hostname}: ${e.name === 'AbortError' ? 'tardó demasiado' : 'sin respuesta'}`;
+      } finally { clearTimeout(to); }
+      onIntento?.(ultimo);
+    }
+    await new Promise((r) => setTimeout(r, 4000));
+  }
+  throw new Error(`No se pudo descargar ${etiqueta} (${ultimo}). Overpass suele estar saturado a ratos: prueba en unos minutos o con una zona más pequeña.`);
 }
 
 async function cargarRelieve(bbox, onTile) {
@@ -118,15 +135,24 @@ async function prepararZona() {
   try {
     // 1. Región administrativa por puntos de muestra
     progreso('Identificando país y región…', 0.02);
-    const pasoM = Math.max(2000, Math.hypot(anchoKm, altoKm) * 1000 / 9);
-    const g0 = C.makeGrid(bbox, pasoM);
-    const puntos = [];
-    for (let j = 0; j < g0.rows; j++) for (let i = 0; i < g0.cols; i++) { const [lon, lat] = C.cellCenter(g0, i, j); puntos.push({ lon, lat }); }
-    const muestras = C.parseRegionResponse(await overpass(C.overpassRegionQuery(puntos), 'la región'), puntos, rules);
+    const reintento = (m) => progreso(`Servidor ocupado (${m}). Probando otro…`, 0.05);
+    // Primero 5 puntos (esquinas y centro); solo si no coinciden, una malla de hasta 6×6.
+    const [w, s, e, n] = bbox, mx = (e - w) * 0.1, my = (n - s) * 0.1;
+    let puntos = [[w + mx, s + my], [e - mx, s + my], [w + mx, n - my], [e - mx, n - my], [(w + e) / 2, (s + n) / 2]].map(([lon, lat]) => ({ lon, lat }));
+    let muestras = C.parseRegionResponse(await overpass(C.overpassRegionQuery(puntos), 'la región', reintento), puntos, rules);
+    let pasoM = Math.hypot(anchoKm, altoKm) * 1000;
+    if (new Set(muestras.map((m) => m.region)).size > 1) {
+      progreso('La zona cruza una frontera: afinando…', 0.05);
+      const g0 = C.makeGrid(bbox, Math.max(1500, Math.max(anchoKm, altoKm) * 1000 / 6));
+      pasoM = Math.max(g0.dLat * 111320, g0.dLon * 111320 * Math.cos(((s + n) / 2) * Math.PI / 180));
+      puntos = [];
+      for (let j = 0; j < g0.rows; j++) for (let i = 0; i < g0.cols; i++) { const [lon, lat] = C.cellCenter(g0, i, j); puntos.push({ lon, lat }); }
+      muestras = C.parseRegionResponse(await overpass(C.overpassRegionQuery(puntos), 'la región', reintento), puntos, rules);
+    }
 
     // 2. Espacios protegidos, bosque, glaciares, agua y refugios
     progreso('Descargando espacios protegidos, bosque y refugios de OpenStreetMap…', 0.1);
-    const capas = C.buildFeatures(await overpass(C.overpassFeaturesQuery(bbox), 'los datos de la zona'));
+    const capas = C.buildFeatures(await overpass(C.overpassFeaturesQuery(bbox), 'los datos de la zona', reintento));
 
     // 3. Relieve
     const altura = await cargarRelieve(bbox, (k, n) => progreso(`Relieve ${k}/${n}`, 0.4 + 0.2 * (k / n)));
