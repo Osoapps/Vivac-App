@@ -7,6 +7,7 @@ const OVERPASS = [
   'https://overpass.private.coffee/api/interpreter',
   'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
 ];
+const VERSION = 'v3 · 19/12/2026';
 const DEM = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png';
 const ESTILO = 'https://tiles.openfreemap.org/styles/liberty';
 
@@ -56,13 +57,18 @@ function aviso(texto) {
 const pausa = () => new Promise((r) => setTimeout(r, 0));
 
 // ---------- Red ----------
-// Prueba varios servidores de Overpass y reintenta si están saturados.
+// Prueba varios servidores de Overpass, con esperas crecientes si están saturados.
 async function overpass(q, etiqueta, onIntento) {
   let ultimo = '';
-  for (let ronda = 0; ronda < 2; ronda++) {
+  const esperas = [0, 5000, 15000];
+  for (let ronda = 0; ronda < esperas.length; ronda++) {
+    if (esperas[ronda]) {
+      onIntento?.(`${ultimo}. Reintento en ${esperas[ronda] / 1000} s`);
+      await new Promise((r) => setTimeout(r, esperas[ronda]));
+    }
     for (const url of OVERPASS) {
       const ctl = new AbortController();
-      const to = setTimeout(() => ctl.abort(), 180000);
+      const to = setTimeout(() => ctl.abort(), 120000);
       try {
         const r = await fetch(url, {
           method: 'POST', body: 'data=' + encodeURIComponent(q), signal: ctl.signal,
@@ -70,7 +76,7 @@ async function overpass(q, etiqueta, onIntento) {
         });
         if (r.ok) {
           const j = await r.json();
-          if (j.remark && /runtime error|timed out|out of memory/i.test(j.remark)) { ultimo = `${new URL(url).hostname}: ${j.remark}`; }
+          if (j.remark && /runtime error|timed out|out of memory/i.test(j.remark)) ultimo = `${new URL(url).hostname}: ${j.remark}`;
           else return j.elements || [];
         } else ultimo = `${new URL(url).hostname} respondió ${r.status}`;
       } catch (e) {
@@ -78,9 +84,27 @@ async function overpass(q, etiqueta, onIntento) {
       } finally { clearTimeout(to); }
       onIntento?.(ultimo);
     }
-    await new Promise((r) => setTimeout(r, 4000));
   }
-  throw new Error(`No se pudo descargar ${etiqueta} (${ultimo}). Overpass suele estar saturado a ratos: prueba en unos minutos o con una zona más pequeña.`);
+  throw new Error(`No se pudieron descargar ${etiqueta} (${ultimo}). Overpass está saturado: prueba en unos minutos o con una zona más pequeña. [${VERSION}]`);
+}
+
+// País/región con Nominatim (máx. 1 consulta por segundo, según su política de uso).
+async function regionesNominatim(puntos, onP) {
+  const res = [];
+  for (const [i, p] of puntos.entries()) {
+    if (i) await new Promise((r) => setTimeout(r, 1100));
+    const r = await fetch(C.nominatimReverseUrl(p.lat, p.lon));
+    if (!r.ok) throw new Error(`Nominatim respondió ${r.status}`);
+    const j = await r.json();
+    res.push({ ...p, region: C.regionIdFromName(j.address?.state, rules) });
+    onP?.(i + 1, puntos.length);
+  }
+  return res;
+}
+
+async function buscarRegiones(puntos, onP, reintento) {
+  try { return await regionesNominatim(puntos, onP); }
+  catch { return C.parseRegionResponse(await overpass(C.overpassRegionQuery(puntos), 'la región', reintento), puntos, rules); }
 }
 
 async function cargarRelieve(bbox, onTile) {
@@ -135,24 +159,30 @@ async function prepararZona() {
   try {
     // 1. Región administrativa por puntos de muestra
     progreso('Identificando país y región…', 0.02);
-    const reintento = (m) => progreso(`Servidor ocupado (${m}). Probando otro…`, 0.05);
+    const reintento = (m) => progreso(`Servidor ocupado (${m})…`, 0.05);
     // Primero 5 puntos (esquinas y centro); solo si no coinciden, una malla de hasta 6×6.
     const [w, s, e, n] = bbox, mx = (e - w) * 0.1, my = (n - s) * 0.1;
     let puntos = [[w + mx, s + my], [e - mx, s + my], [w + mx, n - my], [e - mx, n - my], [(w + e) / 2, (s + n) / 2]].map(([lon, lat]) => ({ lon, lat }));
-    let muestras = C.parseRegionResponse(await overpass(C.overpassRegionQuery(puntos), 'la región', reintento), puntos, rules);
+    let muestras = await buscarRegiones(puntos, (k, t) => progreso(`Identificando país y región ${k}/${t}…`, 0.02 + 0.03 * k / t), reintento);
     let pasoM = Math.hypot(anchoKm, altoKm) * 1000;
     if (new Set(muestras.map((m) => m.region)).size > 1) {
       progreso('La zona cruza una frontera: afinando…', 0.05);
-      const g0 = C.makeGrid(bbox, Math.max(1500, Math.max(anchoKm, altoKm) * 1000 / 6));
+      const g0 = C.makeGrid(bbox, Math.max(1500, Math.max(anchoKm, altoKm) * 1000 / 4));
       pasoM = Math.max(g0.dLat * 111320, g0.dLon * 111320 * Math.cos(((s + n) / 2) * Math.PI / 180));
       puntos = [];
       for (let j = 0; j < g0.rows; j++) for (let i = 0; i < g0.cols; i++) { const [lon, lat] = C.cellCenter(g0, i, j); puntos.push({ lon, lat }); }
-      muestras = C.parseRegionResponse(await overpass(C.overpassRegionQuery(puntos), 'la región', reintento), puntos, rules);
+      muestras = await buscarRegiones(puntos, (k, t) => progreso(`La zona cruza una frontera: afinando ${k}/${t}…`, 0.05 + 0.05 * k / t), reintento);
     }
 
     // 2. Espacios protegidos, bosque, glaciares, agua y refugios
-    progreso('Descargando espacios protegidos, bosque y refugios de OpenStreetMap…', 0.1);
-    const capas = C.buildFeatures(await overpass(C.overpassFeaturesQuery(bbox), 'los datos de la zona', reintento));
+    const elementos = [];
+    for (const [i, [parte, nombre]] of Object.entries(C.PARTES).entries()) {
+      const f = 0.1 + 0.1 * i;
+      progreso(`Descargando ${nombre} de OpenStreetMap (${i + 1}/3)…`, f);
+      elementos.push(...await overpass(C.overpassFeaturesQuery(bbox, parte), nombre, (m) => progreso(`${nombre}: servidor ocupado (${m})…`, f)));
+    }
+    const vistos = new Set();
+    const capas = C.buildFeatures(elementos.filter((el) => { const k = `${el.type}/${el.id}`; if (vistos.has(k)) return false; vistos.add(k); return true; }));
 
     // 3. Relieve
     const altura = await cargarRelieve(bbox, (k, n) => progreso(`Relieve ${k}/${n}`, 0.4 + 0.2 * (k / n)));
@@ -271,6 +301,7 @@ function listarZonas() {
     <li><button class="zona-ir" data-id="${esc(z.id)}">${esc(z.nombre)}<small>${z.celdas.length.toLocaleString('es')} celdas · ${z.refugios.length} refugios</small></button>
     <button class="zona-borrar" data-id="${esc(z.id)}" aria-label="Borrar zona">Borrar</button></li>`).join('')
     : '<li class="nada">Aún no has guardado ninguna zona.</li>';
+  $('zonas-lista').insertAdjacentHTML('beforeend', `<li class="nada">Versión de la app: ${esc(VERSION)} · normas ${esc(rules.version)}</li>`);
   $('zonas').hidden = false;
 }
 

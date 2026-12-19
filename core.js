@@ -265,23 +265,38 @@ export function sunTimes(date, lat, lon) {
   return { sunrise: toDate(Jtransit - H / 360), sunset: toDate(Jtransit + H / 360) };
 }
 
-// Consulta Overpass para una zona [w,s,e,n].
-export function overpassFeaturesQuery([w, s, e, n]) {
+// Consultas Overpass para una zona [w,s,e,n], partidas en tres para que cada una sea ligera.
+export const PARTES = {
+  proteccion: 'espacios protegidos',
+  terreno: 'bosque, glaciares y agua',
+  refugios: 'refugios',
+};
+export function overpassFeaturesQuery([w, s, e, n], parte) {
   const b = `${s},${w},${n},${e}`;
-  return `[out:json][timeout:120];
-(
-  way["boundary"="protected_area"](${b}); relation["boundary"="protected_area"](${b});
+  const q = {
+    proteccion: `way["boundary"="protected_area"](${b}); relation["boundary"="protected_area"](${b});
   way["boundary"="national_park"](${b}); relation["boundary"="national_park"](${b});
-  way["leisure"="nature_reserve"](${b}); relation["leisure"="nature_reserve"](${b});
-  way["landuse"="forest"](${b}); relation["landuse"="forest"](${b});
+  way["leisure"="nature_reserve"](${b}); relation["leisure"="nature_reserve"](${b});`,
+    terreno: `way["landuse"="forest"](${b}); relation["landuse"="forest"](${b});
   way["natural"="wood"](${b}); relation["natural"="wood"](${b});
   way["natural"="glacier"](${b}); relation["natural"="glacier"](${b});
-  way["natural"="water"](${b}); relation["natural"="water"](${b});
-  node["tourism"~"^(alpine_hut|wilderness_hut|camp_site)$"](${b});
+  way["natural"="water"](${b}); relation["natural"="water"](${b});`,
+    refugios: `node["tourism"~"^(alpine_hut|wilderness_hut|camp_site)$"](${b});
   way["tourism"~"^(alpine_hut|wilderness_hut|camp_site)$"](${b});
-  node["amenity"="shelter"]["shelter_type"~"^(basic_hut|lean_to)$"](${b});
-);
-out geom;`;
+  node["amenity"="shelter"]["shelter_type"~"^(basic_hut|lean_to)$"](${b});`,
+  }[parte];
+  return `[out:json][timeout:90];\n(\n  ${q}\n);\nout geom;`;
+}
+
+// Región a partir del nombre de estado/land devuelto por Nominatim u OSM.
+export function regionIdFromName(name, rules) {
+  if (!name) return 'otra';
+  for (const [id, r] of Object.entries(rules.regiones)) if (r.osm_nombres.includes(name)) return id;
+  return 'otra';
+}
+
+export function nominatimReverseUrl(lat, lon) {
+  return `https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=5&accept-language=de&lat=${lat.toFixed(5)}&lon=${lon.toFixed(5)}`;
 }
 
 // Consulta de región administrativa para varios puntos; los resultados de cada punto

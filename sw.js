@@ -1,5 +1,5 @@
 // Service worker: la app y los mapas guardados funcionan sin conexión.
-const APP = 'vivac-app-v1';
+const APP = 'vivac-app-v3';
 const TESELAS = 'vivac-teselas-v1';
 const MAX_TESELAS = 6000;
 const PRECARGA = [
@@ -43,7 +43,7 @@ self.addEventListener('fetch', (e) => {
     }));
   } else if (esApp) {
     // Red primero (para recibir cambios en rules.json o el código); caché si no hay conexión.
-    e.respondWith(fetch(req).then((res) => {
+    e.respondWith(fetch(req, req.mode === 'navigate' ? undefined : { cache: 'no-cache' }).then((res) => {
       if (res.ok) caches.open(APP).then((c) => c.put(req, res.clone()));
       return res;
     }).catch(() => caches.match(req, { ignoreSearch: true })));
