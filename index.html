@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Vivac Alpes</title>
+<meta name="theme-color" content="#17332b">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.css">
+<style>
+:root{--pino:#17332b;--nieve:#f7f8f5;--tinta:#16201c;--ambar:#e8a317;--gris:#5d6662}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:var(--pino);color:var(--tinta);font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden}
+button{font:inherit;cursor:pointer;min-height:44px;border-radius:10px;border:0}
+button:focus-visible,a:focus-visible,input:focus-visible{outline:3px solid var(--ambar);outline-offset:2px}
+#barra{position:fixed;inset:0 0 auto;z-index:5;display:flex;align-items:center;gap:10px;padding:calc(8px + env(safe-area-inset-top)) 12px 8px;background:var(--pino);color:#fff}
+#barra h1{font-size:18px;margin:0;flex:1;letter-spacing:.01em}
+.modos{display:flex;background:#0e231d;border-radius:12px;padding:3px}
+.modos button{background:transparent;color:#cfe0d8;padding:0 14px;min-height:38px}
+.modos button[aria-pressed=true]{background:#fff;color:var(--pino);font-weight:600}
+#mapa{position:fixed;inset:0;top:calc(60px + env(safe-area-inset-top))}
+#acciones{position:fixed;z-index:4;left:12px;right:12px;bottom:calc(14px + env(safe-area-inset-bottom));display:flex;gap:8px}
+#acciones button{background:#fff;color:var(--pino);padding:0 16px;box-shadow:0 2px 8px #0003;font-weight:600}
+#btn-preparar{flex:1;background:var(--pino)!important;color:#fff!important}
+#btn-preparar:disabled{opacity:.6}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<header id="barra">
+  <h1>Vivac Alpes</h1>
+  <div class="modos" role="group" aria-label="Modalidad">
+    <button data-modo="vivac" aria-pressed="true">Vivac</button>
+    <button data-modo="tienda" aria-pressed="false">Tienda</button>
+  </div>
+</header>
+
+<div id="mapa" role="application" aria-label="Mapa"></div>
+
+<style>
+.panel{position:fixed;z-index:6;left:0;right:0;bottom:0;max-height:72vh;overflow:auto;background:var(--nieve);border-radius:18px 18px 0 0;padding:14px 18px calc(18px + env(safe-area-inset-bottom));box-shadow:0 -4px 20px #0004}
+.panel .cerrar{position:sticky;top:0;float:right;background:#e4e8e3;color:var(--tinta);padding:0 14px}
+.veredicto{display:inline-block;margin-top:4px;font-size:14px;color:var(--gris)}
+.veredicto span{display:inline-block;background:var(--c);color:#fff;font-weight:700;padding:3px 10px;border-radius:99px}
+#ficha h2{font-size:19px;line-height:1.25;margin:10px 0 6px}
+#ficha ul{margin:6px 0 10px;padding-left:20px}
+#ficha dl{display:grid;grid-template-columns:6.5em 1fr;gap:6px 10px;margin:10px 0;font-size:15px}
+#ficha dt{color:var(--gris)}#ficha dd{margin:0}
+.fuentes{font-size:14px}.fuentes a{color:var(--pino)}
+.nota{font-size:13px;color:var(--gris)}
+.fecha{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--gris);margin:8px 0}
+.fecha input{font:inherit;font-size:16px;padding:6px 8px;border:1px solid #c9cfc9;border-radius:8px;background:#fff}
+#zonas ul{list-style:none;padding:0;margin:12px 0 0}
+#zonas li{display:flex;gap:8px;align-items:stretch;margin-bottom:8px}
+.zona-ir{flex:1;text-align:left;background:#fff;border:1px solid #d6dbd5!important;color:var(--tinta);padding:8px 12px}
+.zona-ir small{display:block;color:var(--gris)}
+.zona-borrar{background:#f4dcda;color:#8c201b;padding:0 12px}
+.nada{color:var(--gris)}
+#leyenda{position:fixed;z-index:4;left:12px;top:calc(72px + env(safe-area-inset-top));background:#fffe;border-radius:12px;padding:8px 12px;box-shadow:0 2px 8px #0003;font-size:14px}
+#leyenda ul{list-style:none;margin:0;padding:0}#leyenda li{display:flex;align-items:center;gap:8px;line-height:1.9}
+#leyenda i{width:14px;height:14px;border-radius:3px;display:inline-block}
+#leyenda i.tenue{background:#8a8f98;opacity:.3;outline:1px solid #8a8f98}
+#progreso{position:fixed;z-index:7;left:12px;right:12px;top:calc(70px + env(safe-area-inset-top));background:var(--pino);color:#fff;border-radius:12px;padding:10px 14px;box-shadow:0 2px 10px #0005;font-size:14px}
+#progreso div{height:6px;background:#ffffff33;border-radius:3px;margin-top:8px;overflow:hidden}
+#progreso-barra{height:100%;width:0;background:var(--ambar);transition:width .3s}
+#aviso{position:fixed;z-index:8;left:12px;right:12px;top:calc(70px + env(safe-area-inset-top));box-shadow:0 2px 10px #0005;background:#222;color:#fff;border-radius:12px;padding:12px 14px;font-size:15px}
+#offline{position:fixed;z-index:4;right:12px;bottom:calc(70px + env(safe-area-inset-bottom));background:#fff;color:var(--pino);border-radius:99px;padding:4px 12px;font-size:13px;font-weight:600;box-shadow:0 2px 6px #0003}
+#vacio{position:fixed;z-index:3;left:12px;right:12px;bottom:calc(72px + env(safe-area-inset-bottom));background:#fffe;border-radius:12px;padding:12px 14px;font-size:15px;box-shadow:0 2px 8px #0003}
+</style>
+
+<div id="leyenda" hidden><ul id="leyenda-lista"></ul></div>
+
+<p id="vacio" hidden>Acerca el mapa a la zona donde quieres dormir (máx. 600 km²) y pulsa <b>Preparar zona</b>. Necesita conexión una vez; después funciona sin cobertura.</p>
+
+<div id="acciones">
+  <button id="btn-leyenda" aria-label="Mostrar u ocultar leyenda">Leyenda</button>
+  <button id="btn-zonas">Zonas</button>
+  <button id="btn-preparar">Preparar zona</button>
+</div>
+
+<div id="progreso" hidden role="status"><span id="progreso-texto"></span><div><div id="progreso-barra"></div></div></div>
+<div id="aviso" hidden role="alert"></div>
+<div id="offline" hidden>Sin conexión</div>
+
+<section id="ficha" class="panel" hidden aria-label="Ficha del punto">
+  <button id="ficha-cerrar" class="cerrar">Cerrar</button>
+  <div id="ficha-cuerpo"></div>
+  <label class="fecha">Fecha para el sol <input id="fecha" type="date"></label>
+</section>
+
+<section id="zonas" class="panel" hidden aria-label="Zonas guardadas">
+  <button id="zonas-cerrar" class="cerrar">Cerrar</button>
+  <h2 style="margin:6px 0 0;font-size:19px">Zonas guardadas</h2>
+  <ul id="zonas-lista"></ul>
+</section>
+
+<script src="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>
