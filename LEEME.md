@@ -1,4 +1,4 @@
-# Vivac Alpes
+# Vivac Alpps
 
 App web instalable para Android que muestra dónde se puede hacer vivac en los Alpes bávaros y Tirol. Cruza OpenStreetMap (espacios protegidos, bosque, glaciares, refugios), el relieve y las normas de `rules.json`, y funciona sin cobertura una vez preparada la zona.
 

@@ -3,13 +3,15 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Vivac Alpes</title>
-<meta name="theme-color" content="#17332b">
+<title>Vivac Alpps</title>
+<meta name="theme-color" content="#102336">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="icon" href="icon-192.png" type="image/png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Montserrat:wght@600;700;800&family=Inter:wght@400;500;600;700&display=swap">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.css">
 <style>
-:root{--pino:#17332b;--nieve:#f7f8f5;--tinta:#16201c;--ambar:#e8a317;--gris:#5d6662}
+:root{--noche:#102336;--indigo:#262452;--ambar:#E79B52;--crema:#F5E3B3;--pino:#102336;--nieve:#102336;--tinta:#F5E3B3;--gris:#b9c3cf;--tile:#1b3550;--linea:#2c4a66}
 *{box-sizing:border-box;min-width:0}
 html,body{margin:0;height:100%;background:var(--pino);color:var(--tinta);font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden}
 button{font:inherit;cursor:pointer;min-height:44px;border-radius:10px;border:0}
@@ -26,10 +28,11 @@ button:focus-visible,a:focus-visible,input:focus-visible{outline:3px solid var(-
 #btn-preparar:disabled{opacity:.6}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
+
 </head>
 <body>
 <header id="barra">
-  <h1>Vivac Alpes</h1>
+  <h1><img src="logo-64.png" alt="" width="32" height="32">Vivac Alpps</h1>
   <div class="modos" role="group" aria-label="Modalidad">
     <button data-modo="vivac" aria-pressed="true">Vivac</button>
     <button data-modo="tienda" aria-pressed="false">Tienda</button>
@@ -164,6 +167,38 @@ input[type=range]{width:100%;accent-color:var(--pino);height:32px;margin:0}
   <h2 style="margin:6px 0 0;font-size:19px">Zonas guardadas</h2>
   <ul id="zonas-lista"></ul>
 </section>
+
+<style id="tema">
+/* Estilo "Vivac Estrellado": azul noche, índigo, ámbar del saco y crema lunar */
+html,body{background:var(--noche);font-family:Inter,system-ui,sans-serif}
+#barra{background:var(--noche);color:var(--crema);border-bottom:1px solid var(--linea)}
+#barra h1{display:flex;align-items:center;gap:10px;font:800 19px Montserrat,system-ui,sans-serif;letter-spacing:.01em;color:var(--crema)}
+#barra h1 img{width:32px;height:32px;border-radius:8px;flex:none}
+.modos{background:var(--indigo)}.modos button{color:#cfcbe8}.modos button[aria-pressed=true]{background:var(--ambar);color:var(--noche)}
+#acciones button{background:var(--noche);color:var(--crema);border:1px solid var(--linea);box-shadow:0 2px 10px #0006}
+#btn-preparar{background:var(--ambar)!important;color:var(--noche)!important;border-color:var(--ambar)!important}
+.panel{background:var(--noche);color:var(--crema);border-top:1px solid var(--linea)}
+.panel h2{font-family:Montserrat,system-ui,sans-serif;font-weight:700}
+.panel .cerrar{background:var(--tile);color:var(--crema)}
+.datos div{background:var(--tile)}.datos b{color:var(--crema)}
+.desglose span{background:var(--linea)}.desglose span i{background:var(--ambar)}
+.primario{background:var(--ambar);color:var(--noche)}.secundario{background:var(--tile);color:var(--crema)}
+.enlace,.fuentes a{color:var(--ambar)}
+.lista button{color:var(--crema);border-bottom-color:var(--linea)}.lista em{color:#ffb08f}
+.veredicto{color:var(--gris)}
+.zona-ir{background:var(--tile);color:var(--crema);border-color:var(--linea)!important}.zona-borrar{background:#4a2230;color:#ffd5d0}
+#buscar{background:var(--noche);color:var(--crema);border:1px solid var(--linea)}#buscar-pill{color:var(--crema)}#buscar .fila b{color:var(--ambar)}
+input[type=range]{accent-color:var(--ambar)}
+.chips button{background:transparent;border-color:#3a5878;color:var(--crema)}
+.chips button[aria-pressed=true]{background:var(--ambar);border-color:var(--ambar);color:var(--noche)}
+#leyenda{background:#102336f0;color:var(--crema)}#leyenda i.pasillo{background:#8f8ad0;opacity:.45}
+#progreso,#aviso{background:var(--indigo);color:var(--crema)}#progreso-barra{background:var(--ambar)}
+#sin-sitios{background:var(--ambar);color:var(--noche)}
+#vacio{background:#102336f0;color:var(--crema)}#vacio b{color:var(--ambar)}
+#offline{background:var(--noche);color:var(--crema)}
+.fecha input{background:var(--tile);color:var(--crema);border-color:var(--linea);color-scheme:dark}
+button:focus-visible,a:focus-visible,input:focus-visible{outline-color:var(--crema)}
+</style>
 
 <script src="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
 <script type="module" src="app.js"></script>

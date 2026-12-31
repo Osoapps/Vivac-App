@@ -1,9 +1,9 @@
 // Service worker: la app y los mapas guardados funcionan sin conexión.
-const APP = 'vivac-app-v7';
+const APP = 'vivac-app-v8';
 const TESELAS = 'vivac-teselas-v1';
 const MAX_TESELAS = 6000;
 const PRECARGA = [
-  './', 'index.html', 'app.js', 'core.js', 'sitios.js', 'rules.json', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png',
+  './', 'index.html', 'app.js', 'core.js', 'sitios.js', 'rules.json', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'logo-64.png',
   'https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.js',
   'https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.css',
 ];
@@ -30,7 +30,7 @@ self.addEventListener('fetch', (e) => {
   if (req.method !== 'GET') return; // Overpass va siempre por red
   const url = new URL(req.url);
   const esTesela = /openfreemap\.org$/.test(url.hostname) || url.pathname.includes('/elevation-tiles-prod/');
-  const esApp = url.origin === location.origin || url.hostname === 'cdn.jsdelivr.net';
+  const esApp = url.origin === location.origin || ['cdn.jsdelivr.net', 'fonts.googleapis.com', 'fonts.gstatic.com'].includes(url.hostname);
 
   if (esTesela) {
     // Primero caché; si no está, red y se guarda.

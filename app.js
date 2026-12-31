@@ -8,7 +8,7 @@ const OVERPASS = [
   'https://overpass.private.coffee/api/interpreter',
   'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
 ];
-const VERSION = 'v7 · 31/12/2026';
+const VERSION = 'v8 · 31/12/2026';
 const PEND_MAX = 15;            // pendiente máxima para dormir (°)
 const CONTOUR = 'https://cdn.jsdelivr.net/npm/maplibre-contour@0.2.0/+esm';
 const DEM = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png';
@@ -544,7 +544,7 @@ function mostrarRuta() {
     const llegada = new Date(t0.getTime() + y.horas * 3600e3), tarde = sol.sunset && llegada > sol.sunset, est = C.ESTADOS[y.estado];
     return `<li><button data-n="${y.n}"><span class="num" style="background:${est.color};color:${colorTexto(y.estado)}" aria-label="Nota ${y.nota}">${y.nota}</span>
       <span class="txt"><b>${esc(tituloSitio(y))}</b><small>km ${y.km.toLocaleString('es', { maximumFractionDigits: 1 })} · ${y.e.toLocaleString('es')} m · llegada ${hora(llegada)}${tarde ? ' · <em>tras el ocaso</em>' : ''}</small></span>
-      <span class="est" style="color:${est.color === '#e8a317' ? '#8a5a00' : est.color}">${esc(est.nombre)}</span></button></li>`;
+      <span class="est" style="color:${est.color}">${esc(est.nombre)}</span></button></li>`;
   }).join('') : '<li class="nada">Ningún sitio a esta distancia de la ruta. Prueba a ampliarla.</li>';
   $('sitio').hidden = true; $('panel-ruta').hidden = false;
 }
@@ -558,13 +558,13 @@ function perfilSVG(r, en) {
   const linea = pts.map((p, i) => `${i ? 'L' : 'M'}${X(p.d).toFixed(1)} ${Y(p.e).toFixed(1)}`).join(' ');
   const bandas = en.map((y) => {
     const est = C.ESTADOS[y.estado], x0 = Math.min(W - 16, Math.max(0, X(y.km * 1000) - 8));
-    return `<rect x="${x0.toFixed(1)}" y="${top}" width="16" height="${bot - top}" fill="${est.color}" opacity="0.25"></rect><text x="${(x0 + 8).toFixed(1)}" y="12" text-anchor="middle" font-size="11" font-weight="700" fill="#16201c">${y.nota}</text>`;
+    return `<rect x="${x0.toFixed(1)}" y="${top}" width="16" height="${bot - top}" fill="${est.color}" opacity="0.25"></rect><text x="${(x0 + 8).toFixed(1)}" y="12" text-anchor="middle" font-size="11" font-weight="700" fill="#F5E3B3">${y.nota}</text>`;
   }).join('');
   return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Perfil de altitud de la ruta">${bandas}
-    <path d="${linea} L${W} ${bot} L0 ${bot} Z" fill="#dfe8d9"></path><path d="${linea}" fill="none" stroke="#17332b" stroke-width="2.5"></path>
-    <line x1="0" y1="${bot}" x2="${W}" y2="${bot}" stroke="#c9cfc9"></line>
-    <text x="0" y="118" font-size="11" fill="#5d6662">0 km · ${Math.round(emin).toLocaleString('es')} m</text>
-    <text x="${W}" y="118" font-size="11" fill="#5d6662" text-anchor="end">${fmtKm(D)} · máx. ${Math.round(emax).toLocaleString('es')} m</text></svg>`;
+    <path d="${linea} L${W} ${bot} L0 ${bot} Z" fill="#262452"></path><path d="${linea}" fill="none" stroke="#E79B52" stroke-width="2.5"></path>
+    <line x1="0" y1="${bot}" x2="${W}" y2="${bot}" stroke="#2c4a66"></line>
+    <text x="0" y="118" font-size="11" fill="#b9c3cf">0 km · ${Math.round(emin).toLocaleString('es')} m</text>
+    <text x="${W}" y="118" font-size="11" fill="#b9c3cf" text-anchor="end">${fmtKm(D)} · máx. ${Math.round(emax).toLocaleString('es')} m</text></svg>`;
 }
 
 function cerrarRuta() {
@@ -621,22 +621,22 @@ async function iniciar() {
       id: 'pasillo', type: 'circle', source: 'pasillo', minzoom: 11,
       paint: {
         'circle-radius': ['interpolate', ['exponential', 2], ['zoom'], 11, 30 / mpp(11), 20, 30 / mpp(20)],
-        'circle-color': '#17332b', 'circle-opacity': 0.07, 'circle-blur': 0.6,
+        'circle-color': '#262452', 'circle-opacity': 0.09, 'circle-blur': 0.6,
       },
     }, 'caminos-halo');
     curvasDeNivel('sendas-base');
     anchoPasillo();
     map.addSource('refugios', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
-    map.addLayer({ id: 'refugios', type: 'circle', source: 'refugios', paint: { 'circle-radius': 5, 'circle-color': '#fff', 'circle-stroke-color': '#17332b', 'circle-stroke-width': 2 } });
-    map.addLayer({ id: 'refugios-nombre', type: 'symbol', source: 'refugios', minzoom: 12, layout: { 'text-field': ['get', 'name'], 'text-size': 12, 'text-offset': [0, 1.1], 'text-anchor': 'top', 'text-font': ['Noto Sans Regular'] }, paint: { 'text-color': '#17332b', 'text-halo-color': '#fff', 'text-halo-width': 1.5 } });
+    map.addLayer({ id: 'refugios', type: 'circle', source: 'refugios', paint: { 'circle-radius': 5, 'circle-color': '#fff', 'circle-stroke-color': '#262452', 'circle-stroke-width': 2 } });
+    map.addLayer({ id: 'refugios-nombre', type: 'symbol', source: 'refugios', minzoom: 12, layout: { 'text-field': ['get', 'name'], 'text-size': 12, 'text-offset': [0, 1.1], 'text-anchor': 'top', 'text-font': ['Noto Sans Regular'] }, paint: { 'text-color': '#102336', 'text-halo-color': '#fff', 'text-halo-width': 1.5 } });
     const vacio = { type: 'FeatureCollection', features: [] };
     map.addSource('ruta', { type: 'geojson', data: vacio });
-    map.addLayer({ id: 'ruta-halo', type: 'line', source: 'ruta', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#ffffff', 'line-width': 9 } });
-    map.addLayer({ id: 'ruta', type: 'line', source: 'ruta', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#17332b', 'line-width': 5 } });
+    map.addLayer({ id: 'ruta-halo', type: 'line', source: 'ruta', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#102336', 'line-width': 9 } });
+    map.addLayer({ id: 'ruta', type: 'line', source: 'ruta', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#E79B52', 'line-width': 5 } });
     map.addSource('salida', { type: 'geojson', data: vacio });
-    map.addLayer({ id: 'salida', type: 'circle', source: 'salida', paint: { 'circle-radius': 7, 'circle-color': '#ffffff', 'circle-stroke-color': '#17332b', 'circle-stroke-width': 3 } });
+    map.addLayer({ id: 'salida', type: 'circle', source: 'salida', paint: { 'circle-radius': 7, 'circle-color': '#F5E3B3', 'circle-stroke-color': '#102336', 'circle-stroke-width': 3 } });
     map.addSource('sitios', { type: 'geojson', data: vacio });
-    map.addLayer({ id: 'sitio-sel', type: 'circle', source: 'sitios', filter: ['==', ['get', 'n'], -1], paint: { 'circle-radius': 22, 'circle-opacity': 0, 'circle-stroke-color': '#17332b', 'circle-stroke-width': 2.5 } });
+    map.addLayer({ id: 'sitio-sel', type: 'circle', source: 'sitios', filter: ['==', ['get', 'n'], -1], paint: { 'circle-radius': 22, 'circle-opacity': 0, 'circle-stroke-color': '#102336', 'circle-stroke-width': 3.5 } });
     map.addLayer({
       id: 'sitios', type: 'circle', source: 'sitios',
       paint: {
