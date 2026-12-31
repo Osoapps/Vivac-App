@@ -111,7 +111,8 @@ export function pointInShape(x, y, sh) {
 
 // Ordena la respuesta de Overpass en capas útiles.
 export function buildFeatures(elements) {
-  const out = { protected: [], forest: [], glacier: [], water: [], huts: [] };
+  const out = { protected: [], forest: [], glacier: [], water: [], huts: [], agua: [] };
+  const pts = (g, cada) => g.filter((p, i) => p && i % cada === 0).forEach((p) => out.agua.push([p.lon, p.lat]));
   for (const el of elements) {
     const t = el.tags || {};
     const ht = hutType(t);
@@ -125,6 +126,8 @@ export function buildFeatures(elements) {
       if (lat != null) out.huts.push({ name: t.name || ht, type: ht, lat, lon, ele: t.ele || null });
       continue;
     }
+    if (t.natural === 'spring' && el.type === 'node') { out.agua.push([el.lon, el.lat]); continue; }
+    if (/^(stream|river|brook)$/.test(t.waterway || '') && el.geometry) { pts(el.geometry, 3); continue; }
     if (el.type === 'node') continue;
     const cat = classifyProtected(t);
     const layer = cat ? 'protected' : isForest(t) ? 'forest' : isGlacier(t) ? 'glacier' : isWater(t) ? 'water' : null;
@@ -132,6 +135,7 @@ export function buildFeatures(elements) {
     const sh = elementToShape(el);
     if (!sh) continue;
     if (cat) { sh.cat = cat; sh.name = t.name || CATEGORIAS[cat]; }
+    if (layer === 'water') sh.outer.forEach((r) => pts(r.map(([lon, lat]) => ({ lon, lat })), 4));
     out[layer].push(sh);
   }
   return out;
@@ -280,7 +284,8 @@ export function overpassFeaturesQuery([w, s, e, n], parte) {
     terreno: `way["landuse"="forest"](${b}); relation["landuse"="forest"](${b});
   way["natural"="wood"](${b}); relation["natural"="wood"](${b});
   way["natural"="glacier"](${b}); relation["natural"="glacier"](${b});
-  way["natural"="water"](${b}); relation["natural"="water"](${b});`,
+  way["natural"="water"](${b}); relation["natural"="water"](${b});
+  way["waterway"~"^(stream|river)$"](${b}); node["natural"="spring"](${b});`,
     refugios: `node["tourism"~"^(alpine_hut|wilderness_hut|camp_site)$"](${b});
   way["tourism"~"^(alpine_hut|wilderness_hut|camp_site)$"](${b});
   node["amenity"="shelter"]["shelter_type"~"^(basic_hut|lean_to)$"](${b});`,

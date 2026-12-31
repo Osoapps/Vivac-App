@@ -57,9 +57,10 @@ button:focus-visible,a:focus-visible,input:focus-visible{outline:3px solid var(-
 .zona-ir small{display:block;color:var(--gris)}
 .zona-borrar{background:#f4dcda;color:#8c201b;padding:0 12px}
 .nada{color:var(--gris)}
-#leyenda{position:fixed;z-index:4;left:12px;top:calc(72px + env(safe-area-inset-top));background:#fffe;border-radius:12px;padding:8px 12px;box-shadow:0 2px 8px #0003;font-size:14px}
+#leyenda{position:fixed;z-index:4;left:12px;top:calc(128px + env(safe-area-inset-top));background:#fffe;border-radius:12px;padding:8px 12px;box-shadow:0 2px 8px #0003;font-size:14px}
 #leyenda ul{list-style:none;margin:0;padding:0}#leyenda li{display:flex;align-items:center;gap:8px;line-height:1.9}
 #leyenda i{width:14px;height:14px;border-radius:3px;display:inline-block}
+#leyenda i.punto{border-radius:50%;outline:2px solid #fff;outline-offset:-1px}#leyenda i.pasillo{width:22px;height:12px;border-radius:6px;background:#17332b;opacity:.18}.interruptor{display:flex;align-items:center;gap:8px;font-weight:500;min-height:36px}.interruptor input{width:20px;height:20px;accent-color:#17332b}
 #leyenda i.linea{height:0;border-radius:0;width:18px}#leyenda li.sub{font-weight:600;margin-top:4px}#leyenda{max-height:60vh;overflow:auto}
 #leyenda i.tenue{background:#8a8f98;opacity:.3;outline:1px solid #8a8f98}
 #progreso{position:fixed;z-index:7;left:12px;right:12px;top:calc(70px + env(safe-area-inset-top));background:var(--pino);color:#fff;border-radius:12px;padding:10px 14px;box-shadow:0 2px 10px #0005;font-size:14px}
@@ -72,7 +73,49 @@ button:focus-visible,a:focus-visible,input:focus-visible{outline:3px solid var(-
 
 <div id="leyenda" hidden><ul id="leyenda-lista"></ul></div>
 
-<p id="vacio" hidden>Acerca el mapa a la zona donde quieres dormir (máx. 600 km²) y pulsa <b>Preparar zona</b>. Necesita conexión una vez; después funciona sin cobertura.</p>
+<p id="vacio" hidden>Acerca el mapa a la zona donde quieres dormir (máx. 600 km²) y pulsa <b>Preparar zona</b>. La app buscará sitios de vivac junto a los senderos. Necesita conexión una vez; después funciona sin cobertura.</p>
+
+<style>
+#buscar{position:fixed;z-index:5;left:12px;right:60px;top:calc(70px + env(safe-area-inset-top));background:#fff;border-radius:16px;box-shadow:0 4px 16px #0003}
+#buscar-pill{width:100%;display:flex;justify-content:space-between;align-items:center;gap:8px;background:none;color:var(--tinta);padding:0 14px;font-weight:600;font-size:14px;text-align:left}
+#buscar-pill svg{flex:none;transition:transform .2s}#buscar-pill[aria-expanded=true] svg{transform:rotate(180deg)}
+#buscar-cuerpo{padding:0 14px 12px}
+#buscar .fila{display:flex;justify-content:space-between;align-items:baseline;font-size:14px}#buscar .fila b{color:var(--pino);font-size:16px}
+input[type=range]{width:100%;accent-color:var(--pino);height:32px;margin:0}
+.chips{display:flex;gap:6px;flex-wrap:wrap}
+.chips button{min-height:36px;border-radius:99px;padding:0 12px;font-size:13px;background:#fff;border:1px solid #c9cfc9;color:var(--tinta)}
+.chips button[aria-pressed=true]{background:var(--pino);border-color:var(--pino);color:#fff;font-weight:600}
+.cab{display:flex;gap:12px;align-items:center;margin-top:4px}
+.num{flex:none;width:34px;height:34px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-weight:700}
+#sitio h2,#panel-ruta h2{margin:0;font-size:19px;line-height:1.25}
+#sitio-sub,.resumen{margin:2px 0 0;font-size:14px;color:var(--gris)}
+.datos{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin:14px 0;text-align:center}
+.datos div{background:#eef1ec;border-radius:10px;padding:8px 2px}.datos b{display:block;font-size:15px}.datos span{font-size:12px;color:var(--gris)}
+.botones{display:flex;gap:8px}
+.primario{flex:1;background:var(--pino);color:#fff;font-weight:600;padding:0 16px}
+.secundario{background:#e4e8e3;color:var(--pino);font-weight:600;padding:0 16px}
+.enlace{background:none;color:var(--pino);text-decoration:underline;padding:0;margin-top:6px;font-size:14px}
+#perfil{margin:10px 0 0}
+.fila-dist{display:flex;align-items:center;gap:10px;font-size:14px;color:var(--gris)}.fila-dist b{color:var(--pino);white-space:nowrap;min-width:4.5em;text-align:right}
+.lista{list-style:none;margin:6px 0 0;padding:0}
+.lista button{width:100%;display:flex;align-items:center;gap:12px;background:none;color:var(--tinta);text-align:left;padding:10px 0;border-bottom:1px solid #e4e8e3;border-radius:0}
+.lista .num{width:30px;height:30px;font-size:14px}.lista .txt{flex:1}.lista small{display:block;color:var(--gris);font-size:13px}.lista em{color:#a2341f;font-style:normal;font-weight:600}
+.lista .est{font-size:12px;font-weight:600;white-space:nowrap}
+</style>
+
+<section id="buscar" aria-label="Buscar sitios de vivac">
+  <button id="buscar-pill" aria-expanded="false" aria-controls="buscar-cuerpo"><span id="buscar-resumen">Sitios de vivac</span>
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg></button>
+  <div id="buscar-cuerpo" hidden>
+    <label class="fila" for="dist"><span>Buscar hasta</span><b id="dist-txt">150 m del sendero</b></label>
+    <input id="dist" type="range" min="50" max="300" step="50" value="150">
+    <div class="chips" role="group" aria-label="Filtros">
+      <button data-filtro="agua" aria-pressed="false">Junto a agua</button>
+      <button data-filtro="llano" aria-pressed="false">Muy llano</button>
+      <button data-filtro="refugio" aria-pressed="false">Cerca de refugio</button>
+    </div>
+  </div>
+</section>
 
 <div id="acciones">
   <button id="btn-leyenda" aria-label="Mostrar u ocultar leyenda">Leyenda</button>
@@ -88,6 +131,24 @@ button:focus-visible,a:focus-visible,input:focus-visible{outline:3px solid var(-
   <button id="ficha-cerrar" class="cerrar">Cerrar</button>
   <div id="ficha-cuerpo"></div>
   <label class="fecha">Fecha para el sol <input id="fecha" type="date"></label>
+</section>
+
+<section id="sitio" class="panel" hidden aria-label="Sitio de vivac">
+  <button id="sitio-cerrar" class="cerrar">Cerrar</button>
+  <div class="cab"><span id="sitio-num" class="num"></span><div><h2 id="sitio-titulo"></h2><p id="sitio-sub"></p></div></div>
+  <div id="sitio-datos" class="datos"></div>
+  <div class="botones"><button id="btn-ruta" class="primario">Ruta hasta aquí</button><button id="btn-siguiente" class="secundario">Siguiente ›</button></div>
+  <button id="btn-normativa" class="enlace">Normativa y detalles del sitio</button>
+</section>
+
+<section id="panel-ruta" class="panel" hidden aria-label="Ruta hasta el sitio">
+  <button id="ruta-cerrar" class="cerrar">Volver</button>
+  <h2 id="ruta-titulo"></h2>
+  <p id="ruta-resumen" class="resumen"></p>
+  <div id="perfil"></div>
+  <div class="fila-dist"><label for="dist2">Hasta</label><input id="dist2" type="range" min="50" max="300" step="50" value="150"><b id="dist2-txt">150 m</b></div>
+  <label class="fecha">Hora de salida <input id="salida" type="time"></label>
+  <ul id="ruta-lista" class="lista"></ul>
 </section>
 
 <section id="zonas" class="panel" hidden aria-label="Zonas guardadas">

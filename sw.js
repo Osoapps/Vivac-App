@@ -1,9 +1,9 @@
 // Service worker: la app y los mapas guardados funcionan sin conexión.
-const APP = 'vivac-app-v4';
+const APP = 'vivac-app-v5';
 const TESELAS = 'vivac-teselas-v1';
 const MAX_TESELAS = 6000;
 const PRECARGA = [
-  './', 'index.html', 'app.js', 'core.js', 'rules.json', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png',
+  './', 'index.html', 'app.js', 'core.js', 'sitios.js', 'rules.json', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png',
   'https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.js',
   'https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.css',
 ];

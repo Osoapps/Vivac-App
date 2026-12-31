@@ -1,4 +1,5 @@
 import * as C from './core.js';
+import * as S from './sitios.js';
 
 const CELDA_M = 250;            // tamaño de celda
 const MAX_KM2 = 600;            // zona máxima por preparación
@@ -7,7 +8,8 @@ const OVERPASS = [
   'https://overpass.private.coffee/api/interpreter',
   'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
 ];
-const VERSION = 'v4 · 19/12/2026';
+const VERSION = 'v5 · 31/12/2026';
+const PEND_MAX = 15;            // pendiente máxima para dormir (°)
 const CONTOUR = 'https://cdn.jsdelivr.net/npm/maplibre-contour@0.2.0/+esm';
 const DEM = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png';
 const ESTILO = 'https://tiles.openfreemap.org/styles/liberty';
@@ -16,6 +18,8 @@ const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 let rules, map, zonas = [], modalidad = localGet('modalidad') || 'vivac', sel = null;
+let distancia = 150, filtros = new Set(), sitios = [], sitioSel = null, posicion = null, eligiendoSalida = null, rutaActual = null;
+const cacheZona = new Map();
 
 function localGet(k) { try { return localStorage.getItem(k); } catch { return null; } }
 function localSet(k, v) { try { localStorage.setItem(k, v); } catch { /* sin almacenamiento */ } }
@@ -49,11 +53,11 @@ function progreso(texto, frac) {
   $('progreso-texto').textContent = texto || '';
   $('progreso-barra').style.width = `${Math.round((frac ?? 0) * 100)}%`;
 }
-function aviso(texto) {
+function aviso(texto, ms = 6000) {
   const a = $('aviso');
   a.textContent = texto; a.hidden = false;
   a.onclick = () => { a.hidden = true; };
-  clearTimeout(aviso.t); aviso.t = setTimeout(() => { a.hidden = true; }, 6000);
+  clearTimeout(aviso.t); aviso.t = setTimeout(() => { a.hidden = true; }, ms);
 }
 const pausa = () => new Promise((r) => setTimeout(r, 0));
 
@@ -222,15 +226,18 @@ async function prepararZona() {
     const zona = {
       id: `z${fecha.getTime()}`,
       nombre: `${regiones.join(' / ')} · ${fecha.toLocaleDateString('es')}`,
-      creada: fecha.toISOString(), bbox, grid: g, celdas, refugios: capas.huts, caminos,
+      v: 2, creada: fecha.toISOString(), bbox, grid: g, celdas, refugios: capas.huts, caminos,
+      formas: { bosque: capas.forest.map(S.compactar), glaciar: capas.glacier.map(S.compactar), lagos: capas.water.map(S.compactar) },
+      agua: capas.agua.map(([x, y]) => [Math.round(x * 1e5) / 1e5, Math.round(y * 1e5) / 1e5]),
       resumen: { protegidos: capas.protected.length, bosques: capas.forest.length, refugios: capas.huts.length },
     };
     await dbPut(zona);
     zonas.push(zona);
     pintar();
+    await calcularSitios();
     await precargarMapaBase(bbox);
     progreso('');
-    aviso(`Zona guardada: ${N.toLocaleString('es')} celdas, ${capas.huts.length} refugios, ${caminos.length.toLocaleString('es')} tramos de sendero. Ya funciona sin conexión.${notaCaminos}`);
+    aviso(`Zona guardada: ${nSitios(sitios.filter((x) => x.zid === zona.id).length)} de vivac, ${capas.huts.length} refugios, ${caminos.length.toLocaleString('es')} tramos de sendero. Ya funciona sin conexión.${notaCaminos}`);
   } catch (err) {
     progreso('');
     aviso(err.name === 'AbortError' ? 'La descarga tardó demasiado. Prueba con una zona más pequeña.' : (err.message || 'No se pudo preparar la zona.'));
@@ -312,7 +319,7 @@ function listarZonas() {
     <button class="zona-borrar" data-id="${esc(z.id)}" aria-label="Borrar zona">Borrar</button></li>`).join('')
     : '<li class="nada">Aún no has guardado ninguna zona.</li>';
   $('zonas-lista').insertAdjacentHTML('beforeend', `<li class="nada">Versión de la app: ${esc(VERSION)} · normas ${esc(rules.version)}</li>`);
-  $('zonas').hidden = false;
+  $('sitio').hidden = true; $('ficha').hidden = true; $('zonas').hidden = false;
 }
 
 // ---------- Senderos y curvas de nivel ----------
@@ -368,12 +375,192 @@ async function curvasDeNivel(antes) {
   } catch (e) { console.warn('Curvas de nivel no disponibles', e); }
 }
 
+// ---------- Sitios de vivac ----------
+async function contextoZona(z) {
+  let c = cacheZona.get(z.id);
+  if (c) return c;
+  const altura = await cargarRelieve(z.bbox, () => {});
+  const g = z.grid;
+  const celda = (lon, lat) => {
+    const i = Math.floor((lon - g.w) / g.dLon), j = Math.floor((lat - g.s) / g.dLat);
+    if (i < 0 || j < 0 || i >= g.cols || j >= g.rows) return null;
+    return adaptar(z.celdas[j * g.cols + i]);
+  };
+  const idx = (lista) => (lista ? new S.IndiceFormas(lista.map(S.aForma)) : null);
+  c = { altura, celda, bosque: idx(z.formas?.bosque), glaciar: idx(z.formas?.glaciar), lagos: idx(z.formas?.lagos),
+    agua: z.agua ? new S.IndicePuntos(z.agua) : null, cands: null, ok: {}, grafo: null };
+  cacheZona.set(z.id, c);
+  return c;
+}
+
+let turnoSitios = 0;
+async function calcularSitios() {
+  const turno = ++turnoSitios, todos = [];
+  for (const z of zonas) {
+    if (!z.caminos?.length) continue;
+    const c = await contextoZona(z);
+    if (!c.cands) { progreso('Buscando sitios de vivac junto a los senderos…', 0.6); await pausa(); c.cands = S.candidatos(z.caminos, { maxD: 300 }); }
+    if (!c.ok[modalidad]) c.ok[modalidad] = S.evaluarCandidatos(c.cands, { ...c, rules, modalidad, pendMax: PEND_MAX });
+    if (turno !== turnoSitios) return;
+    for (const x of S.agruparSitios(c.ok[modalidad], distancia, { agua: c.agua, refugios: z.refugios, pendMax: PEND_MAX })) todos.push({ ...x, zid: z.id });
+  }
+  if (turno !== turnoSitios) return;
+  if (!$('progreso-texto').textContent.startsWith('Guardando')) progreso('');
+  sitios = todos.filter((x) => (!filtros.has('agua') || (x.agua != null && x.agua <= 300))
+    && (!filtros.has('llano') || x.s <= 8) && (!filtros.has('refugio') || (x.refugio && x.refugio.d <= 1500)))
+    .sort((a, b) => b.puntos - a.puntos);
+  sitios.forEach((x, i) => { x.n = i + 1; });
+  map.getSource('sitios')?.setData({ type: 'FeatureCollection', features: sitios.map((x) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [x.lon, x.lat] }, properties: { n: x.n, e: x.estado } })) });
+  $('buscar-resumen').textContent = `${nSitios(sitios.length)} · hasta ${distancia} m del sendero${filtros.size ? ` · ${filtros.size} filtro${filtros.size > 1 ? 's' : ''}` : ''}`;
+  const sinSenderos = zonas.length && zonas.every((z) => !z.caminos?.length);
+  if (sinSenderos) aviso('Tus zonas se prepararon con una versión anterior. Bórralas y vuelve a prepararlas para ver los sitios de vivac.', 10000);
+  if (sitioSel) { cerrarSitio(); }
+  if (rutaActual && !$('panel-ruta').hidden) mostrarRuta();
+}
+
+function anchoPasillo() {
+  if (!map.getLayer('pasillo')) return;
+  const lat = map.getCenter().lat, mpp = (z) => (156543.03 * Math.cos((lat * Math.PI) / 180)) / 2 ** z;
+  const expr = (f) => ['interpolate', ['exponential', 2], ['zoom'], 8, (f * 2 * distancia) / mpp(8), 20, (f * 2 * distancia) / mpp(20)];
+  map.setPaintProperty('pasillo', 'line-width', expr(1));
+  map.setPaintProperty('pasillo', 'line-blur', expr(0.35));
+}
+
+function cambiarDistancia(v) {
+  distancia = Number(v);
+  for (const id of ['dist', 'dist2']) $(id).value = distancia;
+  $('dist-txt').textContent = `${distancia} m del sendero`;
+  $('dist2-txt').textContent = `${distancia} m`;
+  anchoPasillo();
+  clearTimeout(cambiarDistancia.t);
+  cambiarDistancia.t = setTimeout(calcularSitios, 150);
+}
+
+const fmtM = (m) => `${Math.round(m).toLocaleString('es')} m`;
+const fmtKm = (m) => `${(m / 1000).toLocaleString('es', { maximumFractionDigits: 1 })} km`;
+const fmtDist = (m) => (m < 1000 ? fmtM(m) : fmtKm(m));
+const fmtHoras = (h) => { const m = Math.round(h * 60); return `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} min`; };
+const nSitios = (n) => `${n} sitio${n === 1 ? '' : 's'}`;
+const colorTexto = (e) => (e === 'condiciones' ? '#1d1500' : '#fff');
+
+function tituloSitio(x) {
+  if (x.agua != null && x.agua <= 300) return x.s <= 6 ? 'Llano junto al agua' : 'Rellano junto al agua';
+  if (x.refugio && x.refugio.d <= 800) return `Cerca de ${x.refugio.name}`;
+  return x.s <= 6 ? 'Prado llano' : 'Rellano';
+}
+
+function plegarBusqueda() { $('buscar-cuerpo').hidden = true; $('buscar-pill').setAttribute('aria-expanded', 'false'); }
+
+function abrirSitio(n) {
+  plegarBusqueda();
+  const x = sitios.find((y) => y.n === n);
+  if (!x) return;
+  sitioSel = x;
+  map.setFilter('sitio-sel', ['==', ['get', 'n'], n]);
+  const est = C.ESTADOS[x.estado];
+  const num = $('sitio-num');
+  num.textContent = n; num.style.background = est.color; num.style.color = colorTexto(x.estado);
+  $('sitio-titulo').textContent = tituloSitio(x);
+  $('sitio-sub').textContent = `${est.nombre} · ${nSitios(sitios.length)} a menos de ${distancia} m`;
+  const cuarto = x.agua != null ? [fmtDist(x.agua), 'al agua'] : x.refugio ? [fmtDist(x.refugio.d), 'al refugio'] : ['—', 'agua cerca'];
+  $('sitio-datos').innerHTML = [[x.e.toLocaleString('es'), 'metros'], [`${x.s}°`, 'pendiente'], [fmtM(x.d), 'al sendero'], cuarto]
+    .map(([v, l]) => `<div><b>${esc(v)}</b><span>${esc(l)}</span></div>`).join('');
+  cerrarFicha(); $('zonas').hidden = true; $('panel-ruta').hidden = true; $('sitio').hidden = false;
+}
+function cerrarSitio() { $('sitio').hidden = true; sitioSel = null; map.setFilter('sitio-sel', ['==', ['get', 'n'], -1]); }
+
+function normativaSitio(x) {
+  const z = zonas.find((y) => y.id === x.zid), g = z.grid;
+  const i = Math.floor((x.lon - g.w) / g.dLon), j = Math.floor((x.lat - g.s) / g.dLat);
+  $('sitio').hidden = true;
+  abrirFicha(z.id, j * g.cols + i, { lng: x.lon, lat: x.lat });
+}
+
+// ---------- Ruta ----------
+async function rutaHasta(x) {
+  const z = zonas.find((y) => y.id === x.zid), c = await contextoZona(z);
+  const m = 0.03, dentro = (p) => p && p[0] > z.bbox[0] - m && p[0] < z.bbox[2] + m && p[1] > z.bbox[1] - m && p[1] < z.bbox[3] + m;
+  const calcular = (origen) => {
+    c.grafo ||= S.grafo(z.caminos, c.altura);
+    const r = S.ruta(c.grafo, origen, [x.lon, x.lat], c.altura);
+    if (r.error) { aviso(r.error); abrirSitio(x.n); return; }
+    rutaActual = { r, x, origen };
+    map.getSource('ruta').setData({ type: 'Feature', geometry: { type: 'LineString', coordinates: r.coords }, properties: {} });
+    map.getSource('salida').setData({ type: 'Feature', geometry: { type: 'Point', coordinates: origen }, properties: {} });
+    const lons = r.coords.map((p) => p[0]), lats = r.coords.map((p) => p[1]);
+    map.fitBounds([[Math.min(...lons), Math.min(...lats)], [Math.max(...lons), Math.max(...lats)]], { padding: { top: 80, bottom: Math.round(innerHeight * 0.55), left: 30, right: 30 } });
+    $('aviso').hidden = true;
+    mostrarRuta();
+  };
+  if (dentro(posicion)) calcular(posicion);
+  else {
+    eligiendoSalida = calcular;
+    $('sitio').hidden = true;
+    aviso('Toca en el mapa el punto de salida: un aparcamiento, un pueblo o un refugio. (Con tu posición GPS activada, se usa sola.)', 30000);
+  }
+}
+
+function salidaFecha() {
+  const v = $('salida').value, d = new Date();
+  if (v) { const [h, mi] = v.split(':').map(Number); d.setHours(h, mi, 0, 0); }
+  return d;
+}
+
+function mostrarRuta() {
+  plegarBusqueda();
+  const { r, x } = rutaActual;
+  const t0 = salidaFecha(), sol = C.sunTimes(t0, x.lat, x.lon);
+  const destino = sitios.find((y) => y.lon === x.lon && y.lat === x.lat);
+  $('ruta-titulo').textContent = destino ? `Ruta al sitio ${destino.n} · ${tituloSitio(x)}` : `Ruta a ${tituloSitio(x)}`;
+  $('ruta-resumen').textContent = `${fmtKm(r.dist)} · +${r.subida.toLocaleString('es')} m · −${r.bajada.toLocaleString('es')} m · ${fmtHoras(r.horas)} · ocaso ${hora(sol.sunset)}`;
+  const en = S.sitiosEnRuta(r, sitios, distancia);
+  $('perfil').innerHTML = perfilSVG(r, en);
+  $('ruta-lista').innerHTML = en.length ? en.map((y) => {
+    const llegada = new Date(t0.getTime() + y.horas * 3600e3), tarde = sol.sunset && llegada > sol.sunset, est = C.ESTADOS[y.estado];
+    return `<li><button data-n="${y.n}"><span class="num" style="background:${est.color};color:${colorTexto(y.estado)}">${y.n}</span>
+      <span class="txt"><b>${esc(tituloSitio(y))}</b><small>km ${y.km.toLocaleString('es', { maximumFractionDigits: 1 })} · ${y.e.toLocaleString('es')} m · llegada ${hora(llegada)}${tarde ? ' · <em>tras el ocaso</em>' : ''}</small></span>
+      <span class="est" style="color:${est.color === '#e8a317' ? '#8a5a00' : est.color}">${esc(est.nombre)}</span></button></li>`;
+  }).join('') : '<li class="nada">Ningún sitio a esta distancia de la ruta. Prueba a ampliarla.</li>';
+  $('sitio').hidden = true; $('panel-ruta').hidden = false;
+}
+
+function perfilSVG(r, en) {
+  const W = 354, H = 120, top = 16, bot = 104;
+  const pts = r.perfil.filter((p) => p.e != null);
+  if (pts.length < 2) return '<p class="nota">Sin datos de altitud para el perfil.</p>';
+  const D = r.dist || 1, emin = Math.min(...pts.map((p) => p.e)), emax = Math.max(...pts.map((p) => p.e)), rng = Math.max(50, emax - emin);
+  const X = (d) => (d / D) * W, Y = (e) => bot - ((e - emin) / rng) * (bot - top);
+  const linea = pts.map((p, i) => `${i ? 'L' : 'M'}${X(p.d).toFixed(1)} ${Y(p.e).toFixed(1)}`).join(' ');
+  const bandas = en.map((y) => {
+    const est = C.ESTADOS[y.estado], x0 = Math.min(W - 16, Math.max(0, X(y.km * 1000) - 8));
+    return `<rect x="${x0.toFixed(1)}" y="${top}" width="16" height="${bot - top}" fill="${est.color}" opacity="0.25"></rect><text x="${(x0 + 8).toFixed(1)}" y="12" text-anchor="middle" font-size="11" font-weight="700" fill="#16201c">${y.n}</text>`;
+  }).join('');
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Perfil de altitud de la ruta">${bandas}
+    <path d="${linea} L${W} ${bot} L0 ${bot} Z" fill="#dfe8d9"></path><path d="${linea}" fill="none" stroke="#17332b" stroke-width="2.5"></path>
+    <line x1="0" y1="${bot}" x2="${W}" y2="${bot}" stroke="#c9cfc9"></line>
+    <text x="0" y="118" font-size="11" fill="#5d6662">0 km · ${Math.round(emin).toLocaleString('es')} m</text>
+    <text x="${W}" y="118" font-size="11" fill="#5d6662" text-anchor="end">${fmtKm(D)} · máx. ${Math.round(emax).toLocaleString('es')} m</text></svg>`;
+}
+
+function cerrarRuta() {
+  $('panel-ruta').hidden = true;
+  map.getSource('ruta')?.setData({ type: 'FeatureCollection', features: [] });
+  map.getSource('salida')?.setData({ type: 'FeatureCollection', features: [] });
+  if (rutaActual) { const x = sitios.find((y) => y.lon === rutaActual.x.lon && y.lat === rutaActual.x.lat); if (x) abrirSitio(x.n); }
+  rutaActual = null;
+}
+
 // ---------- Arranque ----------
 async function iniciar() {
   rules = await (await fetch('rules.json')).json();
   zonas = (await dbAll().catch(() => [])) || [];
   $('fecha').value = new Date().toLocaleDateString('sv');
-  $('leyenda-lista').innerHTML = Object.values(C.ESTADOS).map((e) => `<li><i style="background:${e.color}"></i>${esc(e.nombre)}</li>`).join('') + '<li><i class="tenue"></i>Terreno no apto</li>'
+  $('salida').value = new Date().toTimeString().slice(0, 5);
+  $('leyenda-lista').innerHTML = '<li class="sub">Sitios de vivac</li>'
+    + ['permitido', 'condiciones', 'permiso'].map((k) => `<li><i class="punto" style="background:${C.ESTADOS[k].color}"></i>${esc(C.ESTADOS[k].nombre)}</li>`).join('')
+    + '<li><i class="pasillo"></i>Zona de búsqueda</li>'
+    + '<li class="sub"><label class="interruptor"><input type="checkbox" id="ver-celdas"> Normativa por celdas</label></li>'
+    + Object.values(C.ESTADOS).map((e) => `<li><i style="background:${e.color}"></i>${esc(e.nombre)}</li>`).join('') + '<li><i class="tenue"></i>Terreno no apto</li>'
     + '<li class="sub">Senderos</li>'
     + ESTILO_CAMINO.slice().reverse().map((e) => `<li><i class="linea" style="border-top:3px ${e.dash ? 'dashed' : 'solid'} ${e.color}"></i>${esc(e.nombre)}</li>`).join('');
   for (const b of document.querySelectorAll('[data-modo]')) b.setAttribute('aria-pressed', b.dataset.modo === modalidad);
@@ -381,9 +568,11 @@ async function iniciar() {
   const centro = JSON.parse(localGet('vista') || 'null') || { c: [11.4, 47.35], z: 10 };
   map = new maplibregl.Map({ container: 'mapa', style: ESTILO, center: centro.c, zoom: centro.z, attributionControl: { compact: true } });
   map.addControl(new maplibregl.NavigationControl({ showCompass: true }), 'top-right');
-  map.addControl(new maplibregl.GeolocateControl({ positionOptions: { enableHighAccuracy: true }, trackUserLocation: true }), 'top-right');
+  const geo = new maplibregl.GeolocateControl({ positionOptions: { enableHighAccuracy: true }, trackUserLocation: true });
+  map.addControl(geo, 'top-right');
+  geo.on?.('geolocate', (p) => { posicion = [p.coords.longitude, p.coords.latitude]; });
   map.addControl(new maplibregl.ScaleControl({ unit: 'metric' }), 'bottom-left');
-  map.on('moveend', () => localSet('vista', JSON.stringify({ c: map.getCenter().toArray(), z: map.getZoom() })));
+  map.on('moveend', () => { localSet('vista', JSON.stringify({ c: map.getCenter().toArray(), z: map.getZoom() })); anchoPasillo(); });
 
   map.on('load', () => {
     const primeraEtiqueta = map.getStyle().layers.find((l) => l.type === 'symbol')?.id;
@@ -391,7 +580,7 @@ async function iniciar() {
     map.addLayer({ id: 'sombreado', type: 'hillshade', source: 'dem', paint: { 'hillshade-exaggeration': 0.35 } }, primeraEtiqueta);
     map.addSource('celdas', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
     map.addLayer({
-      id: 'celdas', type: 'fill', source: 'celdas',
+      id: 'celdas', type: 'fill', source: 'celdas', layout: { visibility: localGet('verCeldas') === '1' ? 'visible' : 'none' },
       paint: {
         'fill-color': ['match', ['get', 'e'], ...Object.entries(C.ESTADOS).flatMap(([k, v]) => [k, v.color]), '#8a8f98'],
         'fill-opacity': ['case', ['==', ['get', 'a'], 0], 0.12, 0.42],
@@ -399,16 +588,77 @@ async function iniciar() {
     }, primeraEtiqueta);
     map.addLayer({ id: 'celda-sel', type: 'line', source: 'celdas', filter: ['==', ['get', 'k'], -1], paint: { 'line-color': '#111', 'line-width': 2.5 } });
     capasSenderos(primeraEtiqueta);
+    map.addLayer({ id: 'pasillo', type: 'line', source: 'caminos', minzoom: 10, layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#17332b', 'line-opacity': 0.13 } }, 'caminos-halo');
     curvasDeNivel('sendas-base');
+    anchoPasillo();
     map.addSource('refugios', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
     map.addLayer({ id: 'refugios', type: 'circle', source: 'refugios', paint: { 'circle-radius': 5, 'circle-color': '#fff', 'circle-stroke-color': '#17332b', 'circle-stroke-width': 2 } });
     map.addLayer({ id: 'refugios-nombre', type: 'symbol', source: 'refugios', minzoom: 12, layout: { 'text-field': ['get', 'name'], 'text-size': 12, 'text-offset': [0, 1.1], 'text-anchor': 'top', 'text-font': ['Noto Sans Regular'] }, paint: { 'text-color': '#17332b', 'text-halo-color': '#fff', 'text-halo-width': 1.5 } });
+    const vacio = { type: 'FeatureCollection', features: [] };
+    map.addSource('ruta', { type: 'geojson', data: vacio });
+    map.addLayer({ id: 'ruta-halo', type: 'line', source: 'ruta', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#ffffff', 'line-width': 9 } });
+    map.addLayer({ id: 'ruta', type: 'line', source: 'ruta', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#17332b', 'line-width': 5 } });
+    map.addSource('salida', { type: 'geojson', data: vacio });
+    map.addLayer({ id: 'salida', type: 'circle', source: 'salida', paint: { 'circle-radius': 7, 'circle-color': '#ffffff', 'circle-stroke-color': '#17332b', 'circle-stroke-width': 3 } });
+    map.addSource('sitios', { type: 'geojson', data: vacio });
+    map.addLayer({ id: 'sitio-sel', type: 'circle', source: 'sitios', filter: ['==', ['get', 'n'], -1], paint: { 'circle-radius': 22, 'circle-opacity': 0, 'circle-stroke-color': '#17332b', 'circle-stroke-width': 2.5 } });
+    map.addLayer({
+      id: 'sitios', type: 'circle', source: 'sitios',
+      paint: {
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 10, 5, 13, 10, 15, 13],
+        'circle-color': ['match', ['get', 'e'], ...['permitido', 'condiciones', 'permiso'].flatMap((k) => [k, C.ESTADOS[k].color]), '#8a8f98'],
+        'circle-stroke-color': '#ffffff', 'circle-stroke-width': 2.5,
+      },
+    });
+    map.addLayer({
+      id: 'sitios-n', type: 'symbol', source: 'sitios', minzoom: 12.5,
+      layout: { 'text-field': ['to-string', ['get', 'n']], 'text-size': 12, 'text-font': ['Noto Sans Regular'], 'text-allow-overlap': true, 'text-ignore-placement': true },
+      paint: { 'text-color': ['match', ['get', 'e'], 'condiciones', '#1d1500', '#ffffff'] },
+    });
     pintar();
+    calcularSitios();
   });
 
   map.on('click', (e) => {
-    const f = map.queryRenderedFeatures(e.point, { layers: ['celdas'] })[0];
-    if (f) abrirFicha(f.properties.zid, f.properties.k, e.lngLat); else cerrarFicha();
+    if (eligiendoSalida) { const fn = eligiendoSalida; eligiendoSalida = null; fn([e.lngLat.lng, e.lngLat.lat]); return; }
+    const s = map.queryRenderedFeatures(e.point, { layers: ['sitios'] })[0];
+    if (s) { abrirSitio(s.properties.n); return; }
+    const f = map.getLayoutProperty('celdas', 'visibility') !== 'none' && map.queryRenderedFeatures(e.point, { layers: ['celdas'] })[0];
+    if (f) abrirFicha(f.properties.zid, f.properties.k, e.lngLat);
+    else { cerrarFicha(); if (!$('sitio').hidden) cerrarSitio(); }
+  });
+
+  // Búsqueda: distancia y filtros
+  $('buscar-pill').addEventListener('click', () => {
+    const abierto = $('buscar-cuerpo').hidden;
+    $('buscar-cuerpo').hidden = !abierto; $('buscar-pill').setAttribute('aria-expanded', abierto);
+  });
+  for (const id of ['dist', 'dist2']) $(id).addEventListener('input', (e) => cambiarDistancia(e.target.value));
+  for (const b of document.querySelectorAll('[data-filtro]')) b.addEventListener('click', () => {
+    const f = b.dataset.filtro;
+    if (filtros.has(f)) filtros.delete(f); else filtros.add(f);
+    b.setAttribute('aria-pressed', filtros.has(f));
+    calcularSitios();
+  });
+  $('ver-celdas').checked = localGet('verCeldas') === '1';
+  $('ver-celdas').addEventListener('change', (e) => {
+    localSet('verCeldas', e.target.checked ? '1' : '0');
+    map.setLayoutProperty('celdas', 'visibility', e.target.checked ? 'visible' : 'none');
+  });
+  $('sitio-cerrar').addEventListener('click', cerrarSitio);
+  $('btn-siguiente').addEventListener('click', () => {
+    if (!sitioSel || !sitios.length) return;
+    const n = (sitioSel.n % sitios.length) + 1, x = sitios.find((y) => y.n === n);
+    abrirSitio(n); map.easeTo({ center: [x.lon, x.lat] });
+  });
+  $('btn-ruta').addEventListener('click', () => sitioSel && rutaHasta(sitioSel));
+  $('btn-normativa').addEventListener('click', () => sitioSel && normativaSitio(sitioSel));
+  $('ruta-cerrar').addEventListener('click', cerrarRuta);
+  $('salida').addEventListener('change', () => rutaActual && mostrarRuta());
+  $('ruta-lista').addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-n]'); if (!b) return;
+    const x = sitios.find((y) => y.n === Number(b.dataset.n)); if (!x) return;
+    map.setFilter('sitio-sel', ['==', ['get', 'n'], x.n]); map.easeTo({ center: [x.lon, x.lat] });
   });
 
   $('btn-preparar').addEventListener('click', prepararZona);
@@ -420,7 +670,7 @@ async function iniciar() {
   for (const b of document.querySelectorAll('[data-modo]')) b.addEventListener('click', () => {
     modalidad = b.dataset.modo; localSet('modalidad', modalidad);
     for (const o of document.querySelectorAll('[data-modo]')) o.setAttribute('aria-pressed', o === b);
-    pintar(); if (sel) abrirFicha(sel.zid, sel.k, sel.lngLat);
+    pintar(); calcularSitios(); if (sel) abrirFicha(sel.zid, sel.k, sel.lngLat);
   });
   $('zonas-lista').addEventListener('click', async (e) => {
     const b = e.target.closest('button'); if (!b) return;
@@ -428,7 +678,7 @@ async function iniciar() {
     if (b.classList.contains('zona-ir')) { $('zonas').hidden = true; map.fitBounds([[z.bbox[0], z.bbox[1]], [z.bbox[2], z.bbox[3]]], { padding: 20 }); }
     else if (b.classList.contains('zona-borrar')) {
       if (b.dataset.confirmar !== '1') { b.dataset.confirmar = '1'; b.textContent = '¿Seguro?'; return; }
-      await dbDel(z.id); zonas = zonas.filter((x) => x !== z); pintar(); cerrarFicha(); listarZonas();
+      await dbDel(z.id); cacheZona.delete(z.id); zonas = zonas.filter((x) => x !== z); pintar(); cerrarFicha(); cerrarSitio(); calcularSitios(); listarZonas();
     }
   });
   addEventListener('online', () => $('offline').hidden = true);

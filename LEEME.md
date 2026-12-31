@@ -14,11 +14,18 @@ Hace falta alojarla en una web con HTTPS para que funcionen el GPS y el modo sin
 
 ## Uso
 
-1. **Con conexión**, acerca el mapa a la zona donde quieres dormir (máximo 600 km², por ejemplo 25 × 25 km) y pulsa **Preparar zona**. Tarda entre uno y varios minutos: descarga los datos de OpenStreetMap, el relieve y el mapa base de esa zona.
-2. Ya **sin conexión**, toca cualquier punto coloreado para ver la ficha: veredicto, condiciones, norma con su fuente, altitud, pendiente, espacio protegido, hora de ocaso y orto, y refugios cercanos.
-3. Cambia entre **Vivac** y **Tienda** arriba. En **Zonas** puedes saltar a una zona guardada o borrarla.
+1. **Con conexión**, acerca el mapa a la zona donde quieres dormir (máximo 600 km², por ejemplo 25 × 25 km) y pulsa **Preparar zona**. Descarga los datos de OpenStreetMap, el relieve y el mapa base de esa zona.
+2. La app marca con números los **sitios de vivac**: lugares llanos junto a un sendero donde la norma lo permite (verde), lo permite con condiciones (ámbar) o pide permiso del propietario (naranja). El 1 es el mejor puntuado.
+3. Arriba, **Buscar hasta**: elige a qué distancia del sendero buscar (de 50 a 300 m) y filtra por *Junto a agua*, *Muy llano* o *Cerca de refugio*. La sombra a lo largo de los senderos es la zona de búsqueda.
+4. Toca un sitio para ver altitud, pendiente, distancia al sendero y al agua o refugio. **Ruta hasta aquí** calcula la ruta por senderos desde tu posición GPS (o desde el punto que toques en el mapa), con perfil de altitud, tiempo de marcha, hora del ocaso y los demás sitios por el camino.
+5. Funciona **sin conexión** una vez preparada la zona. Cambia entre **Vivac** y **Tienda** arriba. En la leyenda puedes activar **Normativa por celdas** para ver la norma de cualquier punto.
 
-Colores: verde permitido · ámbar con condiciones · naranja solo con permiso del propietario · rojo prohibido · gris sin datos. Las celdas casi transparentes son terreno no apto para dormir (glaciar, agua o pendiente > 30°), aunque la norma lo permita.
+## Cómo se eligen los sitios
+
+- Se generan puntos cada 50 m a ambos lados de cada sendero (de 15 a 300 m) y se descartan los que tienen más de 15° de pendiente, están en bosque, glaciar o agua, o donde la norma no lo permite.
+- Cada punto se puntúa por lo llano que es él y su entorno, la cercanía a agua (arroyos, fuentes, lagos) y a refugios, la norma y la distancia al sendero. Se elige el mejor, se descartan los que quedan a menos de 250 m y se repite.
+- Las vías ferratas no cuentan como sendero para buscar sitios. La ruta evita T5, T6 y vías ferratas si hay alternativa. El tiempo de marcha sigue la norma DIN 33466 (4 km/h en llano, 300 m/h de subida, 500 m/h de bajada).
+- Las zonas preparadas con versiones anteriores a la v5 no tienen todos los datos: bórralas y vuelve a prepararlas.
 
 ## Cómo decide
 
