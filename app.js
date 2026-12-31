@@ -8,7 +8,7 @@ const OVERPASS = [
   'https://overpass.private.coffee/api/interpreter',
   'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
 ];
-const VERSION = 'v8 · 31/12/2026';
+const VERSION = 'v9 · 31/12/2026';
 const PEND_MAX = 15;            // pendiente máxima para dormir (°)
 const CONTOUR = 'https://cdn.jsdelivr.net/npm/maplibre-contour@0.2.0/+esm';
 const DEM = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png';
@@ -308,9 +308,9 @@ function abrirFicha(zid, k, lngLat) {
     </dl>
     ${v.fuentes?.length ? `<p class="fuentes">Fuente: ${v.fuentes.map((f) => `<a href="${esc(f.url)}" target="_blank" rel="noopener">${esc(f.t)}</a>`).join(' · ')}</p>` : ''}
     <p class="nota">${esc(rules.aviso_general)} Normas revisadas: ${esc(rules.version)}. Datos de zona: ${esc(new Date(x.zona.creada).toLocaleDateString('es'))}.</p>`;
-  $('ficha').hidden = false;
+  $('ficha').hidden = false; $('motivo').hidden = true;
 }
-function cerrarFicha() { $('ficha').hidden = true; sel = null; map.setFilter('celda-sel', ['==', ['get', 'k'], -1]); }
+function cerrarFicha() { $('ficha').hidden = true; sel = null; map.setFilter('celda-sel', ['==', ['get', 'k'], -1]); avisoVista(); }
 
 // ---------- Zonas ----------
 function listarZonas() {
@@ -430,13 +430,67 @@ function anchoPasillo() {
   map.setFilter('pasillo', ['<=', ['get', 'd'], distancia]);
 }
 
-// Si hay sitios pero ninguno en pantalla, ofrece ir al más cercano.
+// Si en pantalla no hay ningún sitio, explica por qué (norma, región sin normas o terreno).
+function diagnosticoVista(b) {
+  const W = b.getWest(), E = b.getEast(), S = b.getSouth(), N = b.getNorth();
+  const grupos = { prohibido: 0, region: 0, frontera: 0, terreno: 0 }, nombres = new Map(), ejemplo = {};
+  let total = 0, permiso = 0;
+  for (const z of zonas) {
+    const g = z.grid;
+    const i0 = Math.max(0, Math.floor((W - g.w) / g.dLon)), i1 = Math.min(g.cols - 1, Math.floor((E - g.w) / g.dLon));
+    const j0 = Math.max(0, Math.floor((S - g.s) / g.dLat)), j1 = Math.min(g.rows - 1, Math.floor((N - g.s) / g.dLat));
+    if (i0 > i1 || j0 > j1) continue;
+    const paso = Math.max(1, Math.ceil(Math.sqrt(((i1 - i0 + 1) * (j1 - j0 + 1)) / 3000)));
+    for (let j = j0; j <= j1; j += paso) for (let i = i0; i <= i1; i += paso) {
+      const k = j * g.cols + i, c = z.celdas[k], cell = adaptar(c), v = C.evaluate(cell, modalidad, rules);
+      const grupo = v.estado === 'prohibido' ? 'prohibido' : v.estado !== 'sin_datos' ? 'terreno' : cell.region === 'frontera' ? 'frontera' : 'region';
+      grupos[grupo]++; total++;
+      if (v.estado === 'permiso') permiso++;
+      if (grupo === 'prohibido') {
+        const clave = v.si?.proteccion_alguna ? (c.n?.[0] || C.CATEGORIAS[cell.cats[0]] || '') : '';
+        const n = nombres.get(clave) || { n: 0, v, zid: z.id, k, i, j, g };
+        n.n++; nombres.set(clave, n);
+      }
+      ejemplo[grupo] ||= { zid: z.id, k, i, j, g, v };
+    }
+  }
+  if (!total) return null;
+  const [grupo, n] = Object.entries(grupos).sort((a, b) => b[1] - a[1])[0];
+  const parte = n / total >= 0.85 ? '' : 'En la mayor parte de esta vista: ';
+  let ej = ejemplo[grupo], titulo, texto;
+  if (grupo === 'prohibido') {
+    const [clave, top] = [...nombres.entries()].sort((a, b) => b[1].n - a[1].n)[0];
+    ej = top;
+    titulo = 'Aquí no se puede dormir';
+    texto = `${parte}${clave ? `<b>${esc(clave)}</b>. ` : ''}${esc(top.v.titulo)}. Solo se tolera el vivac de emergencia (mal tiempo, lesión u oscuridad).`;
+  } else if (grupo === 'region') {
+    titulo = 'Sin normas para esta zona';
+    texto = `${parte}la app solo conoce las normas de ${Object.values(rules.regiones).map((r) => esc(r.nombre)).join(' y ')}. Aquí no puede saber si se puede dormir, así que no marca sitios.`;
+  } else if (grupo === 'frontera') {
+    titulo = 'Zona fronteriza';
+    texto = 'Cerca de la frontera la app no sabe qué normas aplicar. Comprueba en qué país estás.';
+  } else {
+    titulo = 'Ningún sitio apto en esta vista';
+    texto = `${parte}${permiso / n > 0.5 ? 'Solo se puede dormir con permiso del propietario, y además n' : 'La norma lo permite, pero n'}o hay terreno llano y despejado (fuera del bosque) a menos de ${distancia} m del sendero.${distancia < 300 ? ' Prueba a ampliar la distancia.' : ''}`;
+  }
+  const [lng, lat] = C.cellCenter(ej.g, ej.i, ej.j);
+  return { titulo, texto, ej: { zid: ej.zid, k: ej.k, lngLat: { lng, lat } }, norma: grupo !== 'terreno' };
+}
+
 function avisoVista() {
-  const chip = $('sin-sitios');
-  if (!map || !sitios.length) { chip.hidden = true; return; }
+  const caja = $('motivo');
+  if (!map || !zonas.length || !$('buscar-cuerpo').hidden || !$('sitio').hidden || !$('panel-ruta').hidden || !$('ficha').hidden) { caja.hidden = true; return; }
   const b = map.getBounds();
   const enVista = sitios.some((x) => x.lon >= b.getWest() && x.lon <= b.getEast() && x.lat >= b.getSouth() && x.lat <= b.getNorth());
-  chip.hidden = enVista || !$('sitio').hidden || !$('panel-ruta').hidden;
+  if (enVista) { caja.hidden = true; return; }
+  const d = diagnosticoVista(b) || { titulo: 'Fuera de tus zonas', texto: 'Esta parte del mapa no está preparada. Pulsa <b>Preparar zona</b> para buscar sitios aquí.', ej: null, norma: false };
+  $('motivo-titulo').textContent = d.titulo;
+  $('motivo-texto').innerHTML = d.texto;
+  caja._ej = d.ej;
+  caja.dataset.tipo = d.norma && d.titulo.startsWith('Aquí no') ? 'prohibido' : d.norma ? 'sin-normas' : 'otro';
+  $('motivo-norma').hidden = !d.ej;
+  $('motivo-ir').hidden = !sitios.length;
+  caja.hidden = false;
 }
 function irAlMasCercano() {
   const c = map.getCenter();
@@ -586,6 +640,7 @@ async function iniciar() {
     + ['permitido', 'condiciones', 'permiso'].map((k) => `<li><i class="punto" style="background:${C.ESTADOS[k].color}"></i>${esc(C.ESTADOS[k].nombre)}</li>`).join('')
     + '<li class="nota-ley">El número es la nota del sitio: 5 si la norma lo permite (aprobado), y hasta 10 según lo llano, la superficie y el agua cerca. Menos de 5: solo con permiso del propietario.</li>'
     + '<li><i class="pasillo"></i>Zona de búsqueda</li>'
+    + '<li><i class="zona-prohibida"></i>Prohibido dormir</li><li><i class="zona-sin-normas"></i>Sin normas cargadas</li>'
     + '<li class="sub"><label class="interruptor"><input type="checkbox" id="ver-celdas"> Normativa por celdas</label></li>'
     + Object.values(C.ESTADOS).map((e) => `<li><i style="background:${e.color}"></i>${esc(e.nombre)}</li>`).join('') + '<li><i class="tenue"></i>Terreno no apto</li>'
     + '<li class="sub">Senderos</li>'
@@ -612,6 +667,12 @@ async function iniciar() {
         'fill-color': ['match', ['get', 'e'], ...Object.entries(C.ESTADOS).flatMap(([k, v]) => [k, v.color]), '#8a8f98'],
         'fill-opacity': ['case', ['==', ['get', 'a'], 0], 0.12, 0.42],
       },
+    }, primeraEtiqueta);
+    // Siempre visibles (salvo con la vista por celdas): rojo donde la norma lo prohíbe, gris donde no hay normas.
+    map.addLayer({
+      id: 'no-dormir', type: 'fill', source: 'celdas', filter: ['in', ['get', 'e'], ['literal', ['prohibido', 'sin_datos']]],
+      layout: { visibility: localGet('verCeldas') === '1' ? 'none' : 'visible' },
+      paint: { 'fill-color': ['match', ['get', 'e'], 'prohibido', '#c8312b', '#5d6662'], 'fill-opacity': ['match', ['get', 'e'], 'prohibido', 0.2, 0.22], 'fill-antialias': false },
     }, primeraEtiqueta);
     map.addLayer({ id: 'celda-sel', type: 'line', source: 'celdas', filter: ['==', ['get', 'k'], -1], paint: { 'line-color': '#111', 'line-width': 2.5 } });
     capasSenderos(primeraEtiqueta);
@@ -658,7 +719,8 @@ async function iniciar() {
     if (eligiendoSalida) { const fn = eligiendoSalida; eligiendoSalida = null; fn([e.lngLat.lng, e.lngLat.lat]); return; }
     const s = map.queryRenderedFeatures(e.point, { layers: ['sitios'] })[0];
     if (s) { abrirSitio(s.properties.n); return; }
-    const f = map.getLayoutProperty('celdas', 'visibility') !== 'none' && map.queryRenderedFeatures(e.point, { layers: ['celdas'] })[0];
+    const capa = map.getLayoutProperty('celdas', 'visibility') !== 'none' ? 'celdas' : 'no-dormir';
+    const f = map.queryRenderedFeatures(e.point, { layers: [capa] }).find((x) => capa === 'celdas' || ['prohibido', 'sin_datos'].includes(x.properties.e));
     if (f) abrirFicha(f.properties.zid, f.properties.k, e.lngLat);
     else { cerrarFicha(); if (!$('sitio').hidden) cerrarSitio(); }
   });
@@ -667,6 +729,7 @@ async function iniciar() {
   $('buscar-pill').addEventListener('click', () => {
     const abierto = $('buscar-cuerpo').hidden;
     $('buscar-cuerpo').hidden = !abierto; $('buscar-pill').setAttribute('aria-expanded', abierto);
+    avisoVista();
   });
   for (const id of ['dist', 'dist2']) $(id).addEventListener('input', (e) => cambiarDistancia(e.target.value));
   for (const b of document.querySelectorAll('[data-filtro]')) b.addEventListener('click', () => {
@@ -679,9 +742,11 @@ async function iniciar() {
   $('ver-celdas').addEventListener('change', (e) => {
     localSet('verCeldas', e.target.checked ? '1' : '0');
     map.setLayoutProperty('celdas', 'visibility', e.target.checked ? 'visible' : 'none');
+    map.setLayoutProperty('no-dormir', 'visibility', e.target.checked ? 'none' : 'visible');
   });
   $('sitio-cerrar').addEventListener('click', () => { cerrarSitio(); avisoVista(); });
-  $('sin-sitios').addEventListener('click', irAlMasCercano);
+  $('motivo-ir').addEventListener('click', irAlMasCercano);
+  $('motivo-norma').addEventListener('click', () => { const m = $('motivo')._ej; if (m) { $('motivo').hidden = true; abrirFicha(m.zid, m.k, m.lngLat); } });
   $('btn-siguiente').addEventListener('click', () => {
     if (!sitioSel || !sitios.length) return;
     const n = (sitioSel.n % sitios.length) + 1, x = sitios.find((y) => y.n === n);

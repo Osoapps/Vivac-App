@@ -65,6 +65,7 @@ button:focus-visible,a:focus-visible,input:focus-visible{outline:3px solid var(-
 #leyenda i{width:14px;height:14px;border-radius:3px;display:inline-block}
 #leyenda i.punto{border-radius:50%;outline:2px solid #fff;outline-offset:-1px}#leyenda i.pasillo{width:22px;height:12px;border-radius:6px;background:#17332b;opacity:.18}.interruptor{display:flex;align-items:center;gap:8px;font-weight:500;min-height:36px}.interruptor input{width:20px;height:20px;accent-color:#17332b}
 #leyenda i.linea{height:0;border-radius:0;width:18px}#leyenda li.sub{font-weight:600;margin-top:4px}#leyenda{max-height:60vh;overflow:auto}
+#leyenda i.zona-prohibida{background:#c8312b;opacity:.45}#leyenda i.zona-sin-normas{background:#5d6662;opacity:.5}
 #leyenda i.tenue{background:#8a8f98;opacity:.3;outline:1px solid #8a8f98}
 #progreso{position:fixed;z-index:7;left:12px;right:12px;top:calc(70px + env(safe-area-inset-top));background:var(--pino);color:#fff;border-radius:12px;padding:10px 14px;box-shadow:0 2px 10px #0005;font-size:14px}
 #progreso div{height:6px;background:#ffffff33;border-radius:3px;margin-top:8px;overflow:hidden}
@@ -124,8 +125,22 @@ input[type=range]{width:100%;accent-color:var(--pino);height:32px;margin:0}
   </div>
 </section>
 
-<button id="sin-sitios" hidden>Ningún sitio en esta vista · <b>Ir al más cercano</b></button>
-<style>#sin-sitios{position:fixed;z-index:5;left:50%;transform:translateX(-50%);top:calc(128px + env(safe-area-inset-top));background:var(--pino);color:#fff;border-radius:99px;padding:0 16px;box-shadow:0 2px 10px #0004;font-size:14px;white-space:nowrap}</style>
+<section id="motivo" hidden role="status" aria-live="polite">
+  <p id="motivo-titulo"></p>
+  <p id="motivo-texto"></p>
+  <div class="botones"><button id="motivo-norma">Ver normativa</button><button id="motivo-ir">Ir al sitio más cercano</button></div>
+</section>
+<style>
+#motivo{position:fixed;z-index:5;left:12px;right:72px;top:calc(128px + env(safe-area-inset-top));background:var(--noche);color:var(--crema);border-radius:14px;padding:12px 14px 10px;box-shadow:0 4px 16px #0006;border-left:6px solid #8a8f98;font-size:14px;line-height:1.4}
+#motivo[data-tipo=prohibido]{border-left-color:#c8312b}
+#motivo[data-tipo=prohibido] #motivo-titulo::before{content:"⛔ "}
+#motivo[data-tipo=sin-normas] #motivo-titulo::before{content:"❔ "}
+#motivo p{margin:0}#motivo-titulo{font:700 16px Montserrat,system-ui,sans-serif;margin-bottom:4px!important}
+#motivo b{color:var(--ambar)}
+#motivo .botones{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+#motivo .botones button{min-height:36px;padding:0 12px;border-radius:99px;font-size:13px;font-weight:600;background:#1b3550;color:var(--crema)}
+#motivo #motivo-ir{background:var(--ambar);color:var(--noche)}
+</style>
 
 <div id="acciones">
   <button id="btn-leyenda" aria-label="Mostrar u ocultar leyenda">Leyenda</button>
