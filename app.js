@@ -8,7 +8,7 @@ const OVERPASS = [
   'https://overpass.private.coffee/api/interpreter',
   'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
 ];
-const VERSION = 'v9 · 31/12/2026';
+const VERSION = 'v10 · 31/12/2026';
 const PEND_MAX = 15;            // pendiente máxima para dormir (°)
 const CONTOUR = 'https://cdn.jsdelivr.net/npm/maplibre-contour@0.2.0/+esm';
 const DEM = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png';
@@ -308,7 +308,7 @@ function abrirFicha(zid, k, lngLat) {
     </dl>
     ${v.fuentes?.length ? `<p class="fuentes">Fuente: ${v.fuentes.map((f) => `<a href="${esc(f.url)}" target="_blank" rel="noopener">${esc(f.t)}</a>`).join(' · ')}</p>` : ''}
     <p class="nota">${esc(rules.aviso_general)} Normas revisadas: ${esc(rules.version)}. Datos de zona: ${esc(new Date(x.zona.creada).toLocaleDateString('es'))}.</p>`;
-  $('ficha').hidden = false; $('motivo').hidden = true;
+  $('ficha').hidden = false; if ($('motivo')) $('motivo').hidden = true;
 }
 function cerrarFicha() { $('ficha').hidden = true; sel = null; map.setFilter('celda-sel', ['==', ['get', 'k'], -1]); avisoVista(); }
 
@@ -479,6 +479,7 @@ function diagnosticoVista(b) {
 
 function avisoVista() {
   const caja = $('motivo');
+  if (!caja) return;
   if (!map || !zonas.length || !$('buscar-cuerpo').hidden || !$('sitio').hidden || !$('panel-ruta').hidden || !$('ficha').hidden) { caja.hidden = true; return; }
   const b = map.getBounds();
   const enVista = sitios.some((x) => x.lon >= b.getWest() && x.lon <= b.getEast() && x.lat >= b.getSouth() && x.lat <= b.getNorth());
@@ -648,6 +649,10 @@ async function iniciar() {
   for (const b of document.querySelectorAll('[data-modo]')) b.setAttribute('aria-pressed', b.dataset.modo === modalidad);
 
   const centro = JSON.parse(localGet('vista') || 'null') || { c: [11.4, 47.35], z: 10 };
+  // Página vieja en caché con código nuevo: recarga una vez para traer la página actual.
+  if (!$('motivo')) {
+    if (!sessionStorage.getItem('recargado')) { sessionStorage.setItem('recargado', '1'); location.reload(); return; }
+  } else sessionStorage.removeItem('recargado');
   map = new maplibregl.Map({ container: 'mapa', style: ESTILO, center: centro.c, zoom: centro.z, attributionControl: { compact: true } });
   map.addControl(new maplibregl.NavigationControl({ showCompass: true }), 'top-right');
   const geo = new maplibregl.GeolocateControl({ positionOptions: { enableHighAccuracy: true }, trackUserLocation: true });
@@ -745,8 +750,8 @@ async function iniciar() {
     map.setLayoutProperty('no-dormir', 'visibility', e.target.checked ? 'none' : 'visible');
   });
   $('sitio-cerrar').addEventListener('click', () => { cerrarSitio(); avisoVista(); });
-  $('motivo-ir').addEventListener('click', irAlMasCercano);
-  $('motivo-norma').addEventListener('click', () => { const m = $('motivo')._ej; if (m) { $('motivo').hidden = true; abrirFicha(m.zid, m.k, m.lngLat); } });
+  $('motivo-ir')?.addEventListener('click', irAlMasCercano);
+  $('motivo-norma')?.addEventListener('click', () => { const m = $('motivo')._ej; if (m) { $('motivo').hidden = true; abrirFicha(m.zid, m.k, m.lngLat); } });
   $('btn-siguiente').addEventListener('click', () => {
     if (!sitioSel || !sitios.length) return;
     const n = (sitioSel.n % sitios.length) + 1, x = sitios.find((y) => y.n === n);
