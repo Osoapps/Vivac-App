@@ -8,7 +8,7 @@ const OVERPASS = [
   'https://overpass.private.coffee/api/interpreter',
   'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
 ];
-const VERSION = 'v6 · 31/12/2026';
+const VERSION = 'v7 · 31/12/2026';
 const PEND_MAX = 15;            // pendiente máxima para dormir (°)
 const CONTOUR = 'https://cdn.jsdelivr.net/npm/maplibre-contour@0.2.0/+esm';
 const DEM = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png';
@@ -416,7 +416,7 @@ async function calcularSitios() {
     for (const z of zonas) { const c = cacheZona.get(z.id); if (c?.cands) for (const p of c.cands) feats.push({ type: 'Feature', geometry: { type: 'Point', coordinates: [p.lon, p.lat] }, properties: { d: p.d } }); }
     src.setData({ type: 'FeatureCollection', features: feats }); src._vivacClave = clave;
   }
-  map.getSource('sitios')?.setData({ type: 'FeatureCollection', features: sitios.map((x) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [x.lon, x.lat] }, properties: { n: x.n, e: x.estado } })) });
+  map.getSource('sitios')?.setData({ type: 'FeatureCollection', features: sitios.map((x) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [x.lon, x.lat] }, properties: { n: x.n, e: x.estado, nota: x.nota } })) });
   $('buscar-resumen').textContent = `${nSitios(sitios.length)} · hasta ${distancia} m del sendero${filtros.size ? ` · ${filtros.size} filtro${filtros.size > 1 ? 's' : ''}` : ''}`;
   const sinSenderos = zonas.length && zonas.every((z) => !z.caminos?.length);
   if (sinSenderos) aviso('Tus zonas se prepararon con una versión anterior. Bórralas y vuelve a prepararlas para ver los sitios de vivac.', 10000);
@@ -480,9 +480,13 @@ function abrirSitio(n) {
   map.setFilter('sitio-sel', ['==', ['get', 'n'], n]);
   const est = C.ESTADOS[x.estado];
   const num = $('sitio-num');
-  num.textContent = n; num.style.background = est.color; num.style.color = colorTexto(x.estado);
+  num.textContent = x.nota; num.style.background = est.color; num.style.color = colorTexto(x.estado);
+  num.setAttribute('aria-label', `Nota ${x.nota} sobre 10`);
   $('sitio-titulo').textContent = tituloSitio(x);
-  $('sitio-sub').textContent = `${est.nombre} · ${nSitios(sitios.length)} a menos de ${distancia} m`;
+  $('sitio-sub').textContent = `Nota ${x.nota}/10 · ${est.nombre}`;
+  const pt = x.partes;
+  $('sitio-nota').innerHTML = [['Norma', pt.norma, 5], ['Llano', pt.llano, 2], ['Superficie', pt.superficie, 1], ['Agua', pt.agua, 2]]
+    .map(([k, v, m]) => `<span><i style="width:${(v / m) * 100}%"></i></span><b>${esc(k)} ${v}/${m}</b>`).join('');
   const cuarto = x.agua != null ? [fmtDist(x.agua), 'al agua'] : x.refugio ? [fmtDist(x.refugio.d), 'al refugio'] : ['—', 'agua cerca'];
   $('sitio-datos').innerHTML = [[x.e.toLocaleString('es'), 'metros'], [`${x.s}°`, 'pendiente'], [fmtM(x.d), 'al sendero'], cuarto]
     .map(([v, l]) => `<div><b>${esc(v)}</b><span>${esc(l)}</span></div>`).join('');
@@ -532,13 +536,13 @@ function mostrarRuta() {
   const { r, x } = rutaActual;
   const t0 = salidaFecha(), sol = C.sunTimes(t0, x.lat, x.lon);
   const destino = sitios.find((y) => y.lon === x.lon && y.lat === x.lat);
-  $('ruta-titulo').textContent = destino ? `Ruta al sitio ${destino.n} · ${tituloSitio(x)}` : `Ruta a ${tituloSitio(x)}`;
+  $('ruta-titulo').textContent = `Ruta a ${tituloSitio(x)} · nota ${x.nota}`;
   $('ruta-resumen').textContent = `${fmtKm(r.dist)} · +${r.subida.toLocaleString('es')} m · −${r.bajada.toLocaleString('es')} m · ${fmtHoras(r.horas)} · ocaso ${hora(sol.sunset)}`;
   const en = S.sitiosEnRuta(r, sitios, distancia);
   $('perfil').innerHTML = perfilSVG(r, en);
   $('ruta-lista').innerHTML = en.length ? en.map((y) => {
     const llegada = new Date(t0.getTime() + y.horas * 3600e3), tarde = sol.sunset && llegada > sol.sunset, est = C.ESTADOS[y.estado];
-    return `<li><button data-n="${y.n}"><span class="num" style="background:${est.color};color:${colorTexto(y.estado)}">${y.n}</span>
+    return `<li><button data-n="${y.n}"><span class="num" style="background:${est.color};color:${colorTexto(y.estado)}" aria-label="Nota ${y.nota}">${y.nota}</span>
       <span class="txt"><b>${esc(tituloSitio(y))}</b><small>km ${y.km.toLocaleString('es', { maximumFractionDigits: 1 })} · ${y.e.toLocaleString('es')} m · llegada ${hora(llegada)}${tarde ? ' · <em>tras el ocaso</em>' : ''}</small></span>
       <span class="est" style="color:${est.color === '#e8a317' ? '#8a5a00' : est.color}">${esc(est.nombre)}</span></button></li>`;
   }).join('') : '<li class="nada">Ningún sitio a esta distancia de la ruta. Prueba a ampliarla.</li>';
@@ -554,7 +558,7 @@ function perfilSVG(r, en) {
   const linea = pts.map((p, i) => `${i ? 'L' : 'M'}${X(p.d).toFixed(1)} ${Y(p.e).toFixed(1)}`).join(' ');
   const bandas = en.map((y) => {
     const est = C.ESTADOS[y.estado], x0 = Math.min(W - 16, Math.max(0, X(y.km * 1000) - 8));
-    return `<rect x="${x0.toFixed(1)}" y="${top}" width="16" height="${bot - top}" fill="${est.color}" opacity="0.25"></rect><text x="${(x0 + 8).toFixed(1)}" y="12" text-anchor="middle" font-size="11" font-weight="700" fill="#16201c">${y.n}</text>`;
+    return `<rect x="${x0.toFixed(1)}" y="${top}" width="16" height="${bot - top}" fill="${est.color}" opacity="0.25"></rect><text x="${(x0 + 8).toFixed(1)}" y="12" text-anchor="middle" font-size="11" font-weight="700" fill="#16201c">${y.nota}</text>`;
   }).join('');
   return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Perfil de altitud de la ruta">${bandas}
     <path d="${linea} L${W} ${bot} L0 ${bot} Z" fill="#dfe8d9"></path><path d="${linea}" fill="none" stroke="#17332b" stroke-width="2.5"></path>
@@ -580,6 +584,7 @@ async function iniciar() {
   $('salida').value = new Date().toTimeString().slice(0, 5);
   $('leyenda-lista').innerHTML = '<li class="sub">Sitios de vivac</li>'
     + ['permitido', 'condiciones', 'permiso'].map((k) => `<li><i class="punto" style="background:${C.ESTADOS[k].color}"></i>${esc(C.ESTADOS[k].nombre)}</li>`).join('')
+    + '<li class="nota-ley">El número es la nota del sitio: 5 si la norma lo permite (aprobado), y hasta 10 según lo llano, la superficie y el agua cerca. Menos de 5: solo con permiso del propietario.</li>'
     + '<li><i class="pasillo"></i>Zona de búsqueda</li>'
     + '<li class="sub"><label class="interruptor"><input type="checkbox" id="ver-celdas"> Normativa por celdas</label></li>'
     + Object.values(C.ESTADOS).map((e) => `<li><i style="background:${e.color}"></i>${esc(e.nombre)}</li>`).join('') + '<li><i class="tenue"></i>Terreno no apto</li>'
@@ -642,7 +647,7 @@ async function iniciar() {
     });
     map.addLayer({
       id: 'sitios-n', type: 'symbol', source: 'sitios', minzoom: 12.5,
-      layout: { 'text-field': ['to-string', ['get', 'n']], 'text-size': 12, 'text-font': ['Noto Sans Regular'], 'text-allow-overlap': true, 'text-ignore-placement': true },
+      layout: { 'text-field': ['to-string', ['get', 'nota']], 'text-size': 12, 'text-font': ['Noto Sans Regular'], 'text-allow-overlap': true, 'text-ignore-placement': true },
       paint: { 'text-color': ['match', ['get', 'e'], 'condiciones', '#1d1500', '#ffffff'] },
     });
     pintar();

@@ -92,6 +92,10 @@ input[type=range]{width:100%;accent-color:var(--pino);height:32px;margin:0}
 .datos{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin:14px 0;text-align:center}
 .datos div{background:#eef1ec;border-radius:10px;padding:8px 2px}.datos b{display:block;font-size:15px}.datos span{font-size:12px;color:var(--gris)}
 .botones{display:flex;gap:8px}
+.desglose{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px 6px;margin:-4px 0 14px;font-size:12px;color:var(--gris)}
+.desglose span{grid-row:1;height:6px;background:#e4e8e3;border-radius:3px;overflow:hidden}.desglose span i{display:block;height:100%;background:var(--pino)}
+.desglose b{grid-row:2;font-weight:500;text-align:center}
+#leyenda li.nota-ley{display:block;max-width:15em;line-height:1.35;font-size:12.5px;color:var(--gris);margin:2px 0 4px}
 .primario{flex:1;background:var(--pino);color:#fff;font-weight:600;padding:0 16px}
 .secundario{background:#e4e8e3;color:var(--pino);font-weight:600;padding:0 16px}
 .enlace{background:none;color:var(--pino);text-decoration:underline;padding:0;margin-top:6px;font-size:14px}
@@ -140,6 +144,7 @@ input[type=range]{width:100%;accent-color:var(--pino);height:32px;margin:0}
   <button id="sitio-cerrar" class="cerrar">Cerrar</button>
   <div class="cab"><span id="sitio-num" class="num"></span><div><h2 id="sitio-titulo"></h2><p id="sitio-sub"></p></div></div>
   <div id="sitio-datos" class="datos"></div>
+  <div id="sitio-nota" class="desglose" aria-label="Desglose de la nota"></div>
   <div class="botones"><button id="btn-ruta" class="primario">Ruta hasta aquí</button><button id="btn-siguiente" class="secundario">Siguiente ›</button></div>
   <button id="btn-normativa" class="enlace">Normativa y detalles del sitio</button>
 </section>

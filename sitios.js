@@ -54,6 +54,20 @@ export class IndicePuntos {
   }
 }
 
+// ---------- Nota del sitio (0-10, igual en todas las búsquedas) ----------
+
+// Norma: si el sitio es válido (permitido o con condiciones) parte de un 5 (aprobado).
+// El terreno suma hasta 5 más: llano 0-2, superficie 0-1, agua 0-2.
+// Con "solo con permiso" no es válido por sí solo: nota = terreno, como mucho 4 (suspenso).
+export function notaSitio({ s, area, agua, estado }) {
+  const llano = s <= 3 ? 2 : s <= 8 ? 1 : 0;
+  const superficie = area >= 8 ? 1 : 0;
+  const aguaP = agua != null && agua <= 150 ? 2 : agua != null && agua <= 400 ? 1 : 0;
+  const valido = estado === 'permitido' || estado === 'condiciones';
+  const terreno = llano + superficie + aguaP;
+  return { nota: valido ? 5 + terreno : Math.min(4, terreno), partes: { norma: valido ? 5 : 0, llano, superficie, agua: aguaP } };
+}
+
 // ---------- Candidatos a lo largo de los senderos ----------
 
 export const DESPLAZAMIENTOS = [15, 40, 70, 100, 130, 160, 200, 250, 300];
@@ -147,36 +161,41 @@ export function agruparSitios(ok, D, extra) {
   const pts = ok.filter((p) => p.d <= D);
   if (!pts.length) return [];
   const SEP = extra.separacion ?? 250, R = 60, ml = mLon(pts[0].lat);
-  const cubo = (lon, lat, r) => `${Math.floor((lon * ml) / r)},${Math.floor((lat * M_LAT) / r)}`;
-  const cubos = new Map();
-  pts.forEach((p, i) => { const k = cubo(p.lon, p.lat, R); if (!cubos.has(k)) cubos.set(k, []); cubos.get(k).push(i); });
-  const cerca = (p, r, fn) => {
+  const indexar = (lista) => {
+    const m = new Map();
+    lista.forEach((p, i) => { const k = `${Math.floor((p.lon * ml) / R)},${Math.floor((p.lat * M_LAT) / R)}`; if (!m.has(k)) m.set(k, []); m.get(k).push(i); });
+    return m;
+  };
+  const vecinos = (lista, m, p, r, fn) => {
     const cx = Math.floor((p.lon * ml) / R), cy = Math.floor((p.lat * M_LAT) / R), k = Math.ceil(r / R);
     for (let x = cx - k; x <= cx + k; x++) for (let y = cy - k; y <= cy + k; y++)
-      for (const j of cubos.get(`${x},${y}`) || []) {
-        const o = pts[j];
+      for (const j of m.get(`${x},${y}`) || []) {
+        const o = lista[j];
         if (Math.hypot((o.lon - p.lon) * ml, (o.lat - p.lat) * M_LAT) <= r) fn(j);
       }
   };
-  const bonus = { permitido: 6, condiciones: 3, permiso: 0 };
+  // La superficie llana se cuenta con todos los puntos aptos, para que la nota no dependa de D.
+  const mTodos = indexar(ok), mPts = indexar(pts);
+  const cerca = (p, r, fn) => vecinos(pts, mPts, p, r, fn);
   const puntuados = pts.map((p) => {
-    let area = 0; cerca(p, R, () => { area++; });
+    let area = 0; vecinos(ok, mTodos, p, R, () => { area++; });
     const agua = extra.agua ? extra.agua.cercano(p.lon, p.lat, 1000) : null;
     let refugio = null;
     for (const h of extra.refugios || []) {
       const d = haversine(p.lat, p.lon, h.lat, h.lon);
       if (d <= 3000 && (!refugio || d < refugio.d)) refugio = { name: h.name, d: Math.round(d) };
     }
-    const puntos = (extra.pendMax - p.s) + Math.min(area, 8) + (agua != null && agua <= 300 ? 6 : agua != null && agua <= 600 ? 2 : 0)
-      + (refugio && refugio.d <= 1500 ? 2 : 0) - p.d / 60 + bonus[p.estado];
-    return { p, area, agua, refugio, puntos };
+    const { nota, partes } = notaSitio({ s: p.s, area, agua, estado: p.estado });
+    // La nota manda; en caso de empate, menos pendiente, refugio cerca y cercanía al sendero.
+    const puntos = nota * 100 - p.s - p.d / 100 + (refugio && refugio.d <= 1500 ? 1 : 0);
+    return { p, area, agua, refugio, puntos, nota, partes };
   });
   const orden = puntuados.map((_, i) => i).sort((a, b) => puntuados[b].puntos - puntuados[a].puntos);
   const fuera = new Uint8Array(pts.length), sitios = [];
   for (const i of orden) {
     if (fuera[i]) continue;
-    const { p, area, agua, refugio, puntos } = puntuados[i];
-    sitios.push({ lon: p.lon, lat: p.lat, e: p.e, s: Math.round(p.s), d: Math.round(p.d), estado: p.estado, regla: p.regla, area, agua: agua != null ? Math.round(agua) : null, refugio, puntos });
+    const { p, area, agua, refugio, puntos, nota, partes } = puntuados[i];
+    sitios.push({ lon: p.lon, lat: p.lat, e: p.e, s: Math.round(p.s), d: Math.round(p.d), estado: p.estado, regla: p.regla, area, agua: agua != null ? Math.round(agua) : null, refugio, puntos, nota, partes });
     cerca(p, SEP, (j) => { fuera[j] = 1; });
     if (sitios.length >= 400) break;
   }
