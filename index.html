@@ -117,6 +117,9 @@ input[type=range]{width:100%;accent-color:var(--pino);height:32px;margin:0}
   </div>
 </section>
 
+<button id="sin-sitios" hidden>Ningún sitio en esta vista · <b>Ir al más cercano</b></button>
+<style>#sin-sitios{position:fixed;z-index:5;left:50%;transform:translateX(-50%);top:calc(128px + env(safe-area-inset-top));background:var(--pino);color:#fff;border-radius:99px;padding:0 16px;box-shadow:0 2px 10px #0004;font-size:14px;white-space:nowrap}</style>
+
 <div id="acciones">
   <button id="btn-leyenda" aria-label="Mostrar u ocultar leyenda">Leyenda</button>
   <button id="btn-zonas">Zonas</button>

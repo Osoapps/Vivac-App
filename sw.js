@@ -1,5 +1,5 @@
 // Service worker: la app y los mapas guardados funcionan sin conexión.
-const APP = 'vivac-app-v5';
+const APP = 'vivac-app-v6';
 const TESELAS = 'vivac-teselas-v1';
 const MAX_TESELAS = 6000;
 const PRECARGA = [
