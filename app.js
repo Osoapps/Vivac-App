@@ -8,7 +8,7 @@ const OVERPASS = [
   'https://overpass.private.coffee/api/interpreter',
   'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
 ];
-const VERSION = 'v10 · 31/12/2026';
+const VERSION = 'v11 · 31/12/2026';
 const PEND_MAX = 15;            // pendiente máxima para dormir (°)
 const CONTOUR = 'https://cdn.jsdelivr.net/npm/maplibre-contour@0.2.0/+esm';
 const DEM = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png';
@@ -517,7 +517,10 @@ const fmtKm = (m) => `${(m / 1000).toLocaleString('es', { maximumFractionDigits:
 const fmtDist = (m) => (m < 1000 ? fmtM(m) : fmtKm(m));
 const fmtHoras = (h) => { const m = Math.round(h * 60); return `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} min`; };
 const nSitios = (n) => `${n} sitio${n === 1 ? '' : 's'}`;
-const colorTexto = (e) => (e === 'condiciones' ? '#1d1500' : '#fff');
+// Color del punto según la nota: verde 8–10, amarillo 5–7, rojo menos de 5.
+const NOTA_VERDE = '#2e9e4f', NOTA_AMARILLO = '#e8a317', NOTA_ROJO = '#c8312b';
+const colorNota = (n) => (n >= 8 ? NOTA_VERDE : n >= 5 ? NOTA_AMARILLO : NOTA_ROJO);
+const textoNota = (n) => (n >= 8 || n < 5 ? '#fff' : '#1d1500');
 
 function tituloSitio(x) {
   if (x.agua != null && x.agua <= 300) return x.s <= 6 ? 'Llano junto al agua' : 'Rellano junto al agua';
@@ -535,7 +538,7 @@ function abrirSitio(n) {
   map.setFilter('sitio-sel', ['==', ['get', 'n'], n]);
   const est = C.ESTADOS[x.estado];
   const num = $('sitio-num');
-  num.textContent = x.nota; num.style.background = est.color; num.style.color = colorTexto(x.estado);
+  num.textContent = x.nota; num.style.background = colorNota(x.nota); num.style.color = textoNota(x.nota);
   num.setAttribute('aria-label', `Nota ${x.nota} sobre 10`);
   $('sitio-titulo').textContent = tituloSitio(x);
   $('sitio-sub').textContent = `Nota ${x.nota}/10 · ${est.nombre}`;
@@ -597,7 +600,7 @@ function mostrarRuta() {
   $('perfil').innerHTML = perfilSVG(r, en);
   $('ruta-lista').innerHTML = en.length ? en.map((y) => {
     const llegada = new Date(t0.getTime() + y.horas * 3600e3), tarde = sol.sunset && llegada > sol.sunset, est = C.ESTADOS[y.estado];
-    return `<li><button data-n="${y.n}"><span class="num" style="background:${est.color};color:${colorTexto(y.estado)}" aria-label="Nota ${y.nota}">${y.nota}</span>
+    return `<li><button data-n="${y.n}"><span class="num" style="background:${colorNota(y.nota)};color:${textoNota(y.nota)}" aria-label="Nota ${y.nota}">${y.nota}</span>
       <span class="txt"><b>${esc(tituloSitio(y))}</b><small>km ${y.km.toLocaleString('es', { maximumFractionDigits: 1 })} · ${y.e.toLocaleString('es')} m · llegada ${hora(llegada)}${tarde ? ' · <em>tras el ocaso</em>' : ''}</small></span>
       <span class="est" style="color:${est.color}">${esc(est.nombre)}</span></button></li>`;
   }).join('') : '<li class="nada">Ningún sitio a esta distancia de la ruta. Prueba a ampliarla.</li>';
@@ -613,7 +616,7 @@ function perfilSVG(r, en) {
   const linea = pts.map((p, i) => `${i ? 'L' : 'M'}${X(p.d).toFixed(1)} ${Y(p.e).toFixed(1)}`).join(' ');
   const bandas = en.map((y) => {
     const est = C.ESTADOS[y.estado], x0 = Math.min(W - 16, Math.max(0, X(y.km * 1000) - 8));
-    return `<rect x="${x0.toFixed(1)}" y="${top}" width="16" height="${bot - top}" fill="${est.color}" opacity="0.25"></rect><text x="${(x0 + 8).toFixed(1)}" y="12" text-anchor="middle" font-size="11" font-weight="700" fill="#F5E3B3">${y.nota}</text>`;
+    return `<rect x="${x0.toFixed(1)}" y="${top}" width="16" height="${bot - top}" fill="${colorNota(y.nota)}" opacity="0.3"></rect><text x="${(x0 + 8).toFixed(1)}" y="12" text-anchor="middle" font-size="11" font-weight="700" fill="#F5E3B3">${y.nota}</text>`;
   }).join('');
   return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Perfil de altitud de la ruta">${bandas}
     <path d="${linea} L${W} ${bot} L0 ${bot} Z" fill="#262452"></path><path d="${linea}" fill="none" stroke="#E79B52" stroke-width="2.5"></path>
@@ -638,7 +641,7 @@ async function iniciar() {
   $('fecha').value = new Date().toLocaleDateString('sv');
   $('salida').value = new Date().toTimeString().slice(0, 5);
   $('leyenda-lista').innerHTML = '<li class="sub">Sitios de vivac</li>'
-    + ['permitido', 'condiciones', 'permiso'].map((k) => `<li><i class="punto" style="background:${C.ESTADOS[k].color}"></i>${esc(C.ESTADOS[k].nombre)}</li>`).join('')
+    + [[NOTA_VERDE, 'Nota 8–10: muy bueno'], [NOTA_AMARILLO, 'Nota 5–7: válido'], [NOTA_ROJO, 'Menos de 5: solo con permiso']].map(([c, t]) => `<li><i class="punto" style="background:${c}"></i>${t}</li>`).join('')
     + '<li class="nota-ley">El número es la nota del sitio: 5 si la norma lo permite (aprobado), y hasta 10 según lo llano, la superficie y el agua cerca. Menos de 5: solo con permiso del propietario.</li>'
     + '<li><i class="pasillo"></i>Zona de búsqueda</li>'
     + '<li><i class="zona-prohibida"></i>Prohibido dormir</li><li><i class="zona-sin-normas"></i>Sin normas cargadas</li>'
@@ -707,14 +710,14 @@ async function iniciar() {
       id: 'sitios', type: 'circle', source: 'sitios',
       paint: {
         'circle-radius': ['interpolate', ['linear'], ['zoom'], 9, 5, 12, 8, 13.5, 11, 16, 14],
-        'circle-color': ['match', ['get', 'e'], ...['permitido', 'condiciones', 'permiso'].flatMap((k) => [k, C.ESTADOS[k].color]), '#8a8f98'],
+        'circle-color': ['step', ['get', 'nota'], NOTA_ROJO, 5, NOTA_AMARILLO, 8, NOTA_VERDE],
         'circle-stroke-color': '#ffffff', 'circle-stroke-width': 2.5,
       },
     });
     map.addLayer({
       id: 'sitios-n', type: 'symbol', source: 'sitios', minzoom: 12.5,
       layout: { 'text-field': ['to-string', ['get', 'nota']], 'text-size': 12, 'text-font': ['Noto Sans Regular'], 'text-allow-overlap': true, 'text-ignore-placement': true },
-      paint: { 'text-color': ['match', ['get', 'e'], 'condiciones', '#1d1500', '#ffffff'] },
+      paint: { 'text-color': ['step', ['get', 'nota'], '#ffffff', 5, '#1d1500', 8, '#ffffff'] },
     });
     pintar();
     calcularSitios();
