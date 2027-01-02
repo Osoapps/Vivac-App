@@ -357,21 +357,22 @@ export async function unir(regiones) {
       });
     }
   }
-  // Zonas: cada sitio va a la zona de montaña más pequeña que lo contiene, o a la más cercana (hasta 12 km).
+  // Zonas: cada sitio va a la zona de montaña pequeña que lo contiene o cuyo centro está a menos de 10 km;
+  // si no hay ninguna, a los alrededores del pueblo más cercano.
   const L = await lugares().catch(async (err) => { log('Sin lugares nuevos:', err.message); return (await leerJson(path.join(CRUDO, 'lugares.json'))) || { sierras: [], picos: [], pueblos: [] }; });
   const area = (bb) => (bb[2] - bb[0]) * (bb[3] - bb[1]);
-  const conBb = L.sierras.filter((z) => z.bb && area(z.bb) < 1.5).sort((a, b) => area(a.bb) - area(b.bb));
+  const pequeñas = L.sierras.filter((z) => !z.bb || area(z.bb) < 0.12);
+  const conBb = pequeñas.filter((z) => z.bb).sort((a, b) => area(a.bb) - area(b.bb));
+  const pueblos = L.pueblos.filter((p) => p.t === 'town'), aldeas = L.pueblos.filter((p) => p.t === 'village');
+  const cercano = (lista, lat, lon, max) => { let best = null, bd = max; for (const z of lista) { const d = C.haversine(lat, lon, z.lat, z.lon); if (d < bd) { bd = d; best = z; } } return best; };
   const zonaDe = tabla.map(([x5, y5]) => {
     const lon = x5 / 1e5, lat = y5 / 1e5;
     const dentro = conBb.find((z) => lon >= z.bb[0] && lon <= z.bb[2] && lat >= z.bb[1] && lat <= z.bb[3]);
     if (dentro) return dentro.n;
-    let best = null, bd = 15000;
-    for (const z of L.sierras) { const d = C.haversine(lat, lon, z.lat, z.lon); if (d < bd) { bd = d; best = z.n; } }
-    if (best) return best;
-    // Sin zona de montaña en OSM: alrededores del pueblo grande más cercano.
-    bd = 25000;
-    for (const p of L.pueblos) if (p.t === 'town') { const d = C.haversine(lat, lon, p.lat, p.lon); if (d < bd) { bd = d; best = `Alrededores de ${p.n}`; } }
-    return best;
+    const sierra = cercano(pequeñas, lat, lon, 10000);
+    if (sierra) return sierra.n;
+    const p = cercano(pueblos, lat, lon, 20000) || cercano(aldeas, lat, lon, 12000);
+    return p ? `Alrededores de ${p.n}` : null;
   });
   const zonas = new Map();
   zonaDe.forEach((n, i) => {
