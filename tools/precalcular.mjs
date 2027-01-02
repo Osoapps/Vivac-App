@@ -297,18 +297,21 @@ function suprimir(filas, sep = 240) {
 async function lugares() {
   const cache = path.join(CRUDO, 'lugares.json');
   const previo = await leerJson(cache);
-  if (previo && Date.now() - (previo.t || 0) < 20 * 864e5) return previo;
+  if (previo?.v === 2 && Date.now() - (previo.t || 0) < 20 * 864e5) return previo;
   const b = `${AREA[1]},${AREA[0]},${AREA[3]},${AREA[2]}`;
-  const sierras = await overpass(`[out:json][timeout:240];nwr["natural"="mountain_range"]["name"](${b});out tags center bb;`, 'las zonas de montaña');
+  const sierras = [
+    ...await overpass(`[out:json][timeout:240];node["natural"="mountain_range"]["name"](${b});out;`, 'las zonas de montaña (puntos)'),
+    ...await overpass(`[out:json][timeout:240];(way["natural"="mountain_range"]["name"](${b});relation["natural"="mountain_range"]["name"](${b}););out tags bb;`, 'las zonas de montaña (áreas)'),
+  ];
   const picos = await overpass(`[out:json][timeout:240];node["natural"="peak"]["name"]["ele"](${b});out;`, 'los picos');
   const pueblos = await overpass(`[out:json][timeout:240];node["place"~"^(town|village|hamlet)$"]["name"](${b});out;`, 'los pueblos');
   const nombre = (t) => t['name:de'] || t.name;
   const l = {
-    t: Date.now(),
-    sierras: sierras.map((el) => ({
-      n: nombre(el.tags), lon: r5(el.center?.lon ?? el.lon), lat: r5(el.center?.lat ?? el.lat),
-      bb: el.bounds ? [r5(el.bounds.minlon), r5(el.bounds.minlat), r5(el.bounds.maxlon), r5(el.bounds.maxlat)] : null,
-    })).filter((x) => Number.isFinite(x.lon)),
+    v: 2, t: Date.now(),
+    sierras: sierras.map((el) => {
+      const bb = el.bounds ? [r5(el.bounds.minlon), r5(el.bounds.minlat), r5(el.bounds.maxlon), r5(el.bounds.maxlat)] : null;
+      return { n: nombre(el.tags), lon: r5(el.lon ?? (bb ? (bb[0] + bb[2]) / 2 : NaN)), lat: r5(el.lat ?? (bb ? (bb[1] + bb[3]) / 2 : NaN)), bb };
+    }).filter((x) => x.n && Number.isFinite(x.lon)),
     picos: picos.map((el) => ({ n: nombre(el.tags), lon: r5(el.lon), lat: r5(el.lat), ele: Math.round(parseFloat(el.tags.ele)) || null })).filter((x) => (x.ele ?? 0) >= 1000),
     pueblos: pueblos.map((el) => ({ n: nombre(el.tags), lon: r5(el.lon), lat: r5(el.lat), t: el.tags.place })),
   };
@@ -362,8 +365,12 @@ export async function unir(regiones) {
     const lon = x5 / 1e5, lat = y5 / 1e5;
     const dentro = conBb.find((z) => lon >= z.bb[0] && lon <= z.bb[2] && lat >= z.bb[1] && lat <= z.bb[3]);
     if (dentro) return dentro.n;
-    let best = null, bd = 12000;
+    let best = null, bd = 15000;
     for (const z of L.sierras) { const d = C.haversine(lat, lon, z.lat, z.lon); if (d < bd) { bd = d; best = z.n; } }
+    if (best) return best;
+    // Sin zona de montaña en OSM: alrededores del pueblo grande más cercano.
+    bd = 25000;
+    for (const p of L.pueblos) if (p.t === 'town') { const d = C.haversine(lat, lon, p.lat, p.lon); if (d < bd) { bd = d; best = `Alrededores de ${p.n}`; } }
     return best;
   });
   const zonas = new Map();
@@ -390,7 +397,8 @@ export async function unir(regiones) {
     picos: L.picos.map((p) => [p.n, p.lon, p.lat, p.ele]),
     pueblos: L.pueblos.map((p) => [p.n, p.lon, p.lat]),
   });
-  log(`Unidas ${teselas.length} teselas: ${tabla.length} sitios distintos, ${listaZonas.length} zonas, ${listaRef.length} refugios`);
+  log(`Unidas ${teselas.length} teselas: ${tabla.length} sitios distintos, ${listaZonas.length} zonas (${L.sierras.length} sierras en OSM), ${listaRef.length} refugios`);
+  log('Zonas:', listaZonas.map((z) => `${z.n} (${z.k})`).join(', '));
   for (const m of MODALIDADES) log(`  ${m}: ${DISTANCIAS.map((D) => `${D} m → ${salida[m][D].length}`).join(' · ')}`);
 }
 
