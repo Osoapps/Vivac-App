@@ -1,0 +1,89 @@
+# Calcula los sitios de vivac de toda la región y los guarda en la release "datos".
+name: Datos de vivac
+on:
+  workflow_dispatch:
+    inputs:
+      forzar:
+        description: Rehacer todas las teselas
+        type: boolean
+        default: false
+  schedule:
+    - cron: '17 2 3 * *'   # el día 3 de cada mes
+permissions:
+  contents: write
+  actions: write
+concurrency: datos
+env:
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  teselas:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        parte: [0, 1, 2, 3]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: npm i --no-save --no-package-lock sharp@0.33.5
+      - name: Datos anteriores
+        run: |
+          mkdir -p build
+          if gh release download datos -p datos.tar.gz -D /tmp; then tar xzf /tmp/datos.tar.gz -C build; fi
+      - name: Calcular teselas
+        run: node tools/precalcular.mjs teselas ${{ matrix.parte }} 4
+        env:
+          SALIDA: build
+          NUEVAS: nuevas
+          LIMITE_MIN: '320'
+          FORZAR: ${{ inputs.forzar && '1' || '' }}
+      - run: mkdir -p nuevas && cp build/crudo/regiones.json nuevas/ 2>/dev/null || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: parte-${{ matrix.parte }}
+          path: nuevas
+          if-no-files-found: ignore
+          retention-days: 3
+
+  unir:
+    needs: teselas
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Datos anteriores
+        run: |
+          mkdir -p build
+          if gh release download datos -p datos.tar.gz -D /tmp; then tar xzf /tmp/datos.tar.gz -C build; fi
+      - uses: actions/download-artifact@v4
+        with:
+          path: nuevas
+          merge-multiple: true
+      - name: Juntar
+        run: |
+          mkdir -p build/crudo
+          if [ -d nuevas ]; then
+            [ -f nuevas/regiones.json ] && cp nuevas/regiones.json build/crudo/
+            cp -r nuevas/crudo nuevas/publico build/ 2>/dev/null || true
+          fi
+          node tools/precalcular.mjs unir
+        env:
+          SALIDA: build
+      - name: Publicar release
+        run: |
+          tar czf datos.tar.gz -C build crudo publico
+          ls -la datos.tar.gz
+          if gh release view datos >/dev/null 2>&1; then
+            gh release upload datos datos.tar.gz --clobber
+          else
+            gh release create datos datos.tar.gz --title "Datos de vivac" --notes "Sitios de vivac precalculados. Se actualiza solo cada mes." --latest=false
+          fi
+      - run: gh workflow run pages.yml --ref main || echo "pages.yml aún no existe"

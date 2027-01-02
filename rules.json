@@ -1,126 +1,430 @@
 {
-  "version": "2026-12-19",
-  "nota": "Reglas ordenadas: para cada celda y modalidad gana la primera que encaja. Edita este archivo para añadir regiones o corregir normas; no hace falta volver a preparar las zonas.",
-  "regiones": {
-    "tirol": {
-      "nombre": "Tirol (Austria)",
-      "osm_nombres": ["Tirol"],
-      "cota_bosque_m": 1800
-    },
-    "bayern": {
-      "nombre": "Baviera (Alemania)",
-      "osm_nombres": ["Bayern"],
-      "cota_bosque_m": 1700
-    }
+ "version": "02/01/2027",
+ "nota": "Reglas ordenadas: para cada celda y modalidad gana la primera que encaja. Edita este archivo para añadir regiones o corregir normas; no hace falta volver a preparar las zonas.",
+ "regiones": {
+  "tirol": {
+   "nombre": "Tirol (Austria)",
+   "osm_nombres": [
+    "Tirol"
+   ],
+   "cota_bosque_m": 1800
   },
-  "aviso_general": "Orientativo. Mandan la señalización local y las autoridades del espacio. El vivac de emergencia (mal tiempo, lesión, oscuridad) está permitido en ambos países.",
-  "reglas": [
+  "bayern": {
+   "nombre": "Baviera (Alemania)",
+   "osm_nombres": [
+    "Bayern"
+   ],
+   "cota_bosque_m": 1700
+  },
+  "salzburg": {
+   "nombre": "Salzburgo (Austria)",
+   "osm_nombres": [
+    "Salzburg"
+   ],
+   "cota_bosque_m": 1800
+  },
+  "oberoesterreich": {
+   "nombre": "Alta Austria",
+   "osm_nombres": [
+    "Oberösterreich"
+   ],
+   "cota_bosque_m": 1700
+  }
+ },
+ "aviso_general": "Orientativo. Mandan la señalización local y las autoridades del espacio. El vivac de emergencia (mal tiempo, lesión, oscuridad) está permitido en ambos países.",
+ "reglas": [
+  {
+   "id": "T-proteccion-estricta",
+   "region": "tirol",
+   "modalidades": [
+    "vivac",
+    "tienda"
+   ],
+   "si": {
+    "proteccion_alguna": [
+     "nationalpark",
+     "naturschutz",
+     "sonderschutz",
+     "ruhegebiet"
+    ]
+   },
+   "estado": "prohibido",
+   "titulo": "Espacio protegido: pernocta prohibida o muy restringida",
+   "condiciones": [
+    "En parques nacionales, reservas naturales, zonas de protección especial y zonas de tranquilidad la pernocta puede estar totalmente prohibida.",
+    "Consulta la normativa del espacio antes de ir."
+   ],
+   "fuentes": [
     {
-      "id": "T-proteccion-estricta",
-      "region": "tirol",
-      "modalidades": ["vivac", "tienda"],
-      "si": { "proteccion_alguna": ["nationalpark", "naturschutz", "sonderschutz", "ruhegebiet"] },
-      "estado": "prohibido",
-      "titulo": "Espacio protegido: pernocta prohibida o muy restringida",
-      "condiciones": [
-        "En parques nacionales, reservas naturales, zonas de protección especial y zonas de tranquilidad la pernocta puede estar totalmente prohibida.",
-        "Consulta la normativa del espacio antes de ir."
-      ],
-      "fuentes": [
-        { "t": "oesterreich.gv.at – Campen in Tirol", "url": "https://www.oesterreich.gv.at/themen/reisen_und_freizeit/freizeit-in-der-natur/campen/Seite.3390007.html" }
-      ]
-    },
-    {
-      "id": "T-tienda",
-      "region": "tirol",
-      "modalidades": ["tienda"],
-      "si": {},
-      "estado": "prohibido",
-      "titulo": "Acampar con tienda fuera de campings está prohibido",
-      "condiciones": [
-        "La Tiroler Campinggesetz 2001 prohíbe pernoctar en tiendas u otros alojamientos móviles fuera de campings.",
-        "Solo el vivac en alta montaña queda exento (cambia a modo Vivac)."
-      ],
-      "fuentes": [
-        { "t": "oesterreich.gv.at – Campen in Tirol", "url": "https://www.oesterreich.gv.at/themen/reisen_und_freizeit/freizeit-in-der-natur/campen/Seite.3390007.html" }
-      ]
-    },
-    {
-      "id": "T-bajo-bosque",
-      "region": "tirol",
-      "modalidades": ["vivac"],
-      "si": { "sobre_bosque": false },
-      "estado": "prohibido",
-      "titulo": "Por debajo del límite del bosque: no se permite",
-      "condiciones": [
-        "La excepción tirolesa solo cubre el vivac en terreno de alta montaña por encima del límite del bosque."
-      ],
-      "fuentes": [
-        { "t": "oesterreich.gv.at – Campen in Tirol", "url": "https://www.oesterreich.gv.at/themen/reisen_und_freizeit/freizeit-in-der-natur/campen/Seite.3390007.html" }
-      ]
-    },
-    {
-      "id": "T-vivac-paisaje",
-      "region": "tirol",
-      "modalidades": ["vivac"],
-      "si": { "sobre_bosque": true, "proteccion_alguna": ["landschaftsschutz", "naturpark"] },
-      "estado": "condiciones",
-      "titulo": "Vivac posible, dentro de un espacio protegido menos estricto",
-      "condiciones": [
-        "Una sola noche, improvisada (saco y funda, sin tienda montada).",
-        "Durante una ruta de montaña.",
-        "Revisa si el espacio tiene normas propias."
-      ],
-      "fuentes": [
-        { "t": "oesterreich.gv.at – Campen in Tirol", "url": "https://www.oesterreich.gv.at/themen/reisen_und_freizeit/freizeit-in-der-natur/campen/Seite.3390007.html" }
-      ]
-    },
-    {
-      "id": "T-vivac-alta-montana",
-      "region": "tirol",
-      "modalidades": ["vivac"],
-      "si": { "sobre_bosque": true },
-      "estado": "condiciones",
-      "titulo": "Vivac en alta montaña: permitido con condiciones",
-      "condiciones": [
-        "Una sola noche, improvisada (saco y funda, sin tienda montada).",
-        "Durante una ruta de montaña.",
-        "Por encima del límite del bosque.",
-        "El Alpenverein interpreta la norma de forma más estricta: sé discreto y no dejes rastro."
-      ],
-      "fuentes": [
-        { "t": "oesterreich.gv.at – Campen in Tirol", "url": "https://www.oesterreich.gv.at/themen/reisen_und_freizeit/freizeit-in-der-natur/campen/Seite.3390007.html" }
-      ]
-    },
-    {
-      "id": "B-proteccion-estricta",
-      "region": "bayern",
-      "modalidades": ["vivac", "tienda"],
-      "si": { "proteccion_alguna": ["nationalpark", "naturschutz"] },
-      "estado": "prohibido",
-      "titulo": "Parque nacional o reserva natural: prohibido",
-      "condiciones": [
-        "En Baviera la pernocta libre está prohibida en parques nacionales y reservas naturales."
-      ],
-      "fuentes": [
-        { "t": "Bergzeit – Wildcampen in Deutschland", "url": "https://www.bergzeit.de/magazin/wildcampen-in-deutschland-wo-erlaubt/" }
-      ]
-    },
-    {
-      "id": "B-resto",
-      "region": "bayern",
-      "modalidades": ["vivac", "tienda"],
-      "si": {},
-      "estado": "permiso",
-      "titulo": "Solo con permiso del propietario",
-      "condiciones": [
-        "Acampar o dormir al aire libre no está cubierto por el derecho de acceso bávaro: hace falta el permiso del propietario del terreno.",
-        "El DAV indica que un vivac planificado sin tienda suele tolerarse fuera de espacios protegidos, pero no es un derecho."
-      ],
-      "fuentes": [
-        { "t": "Normativa de aplicación de la BayNatSchG (gesetze-bayern.de)", "url": "https://www.gesetze-bayern.de/Content/Document/BayVV_7912_5_U_11632/true" },
-        { "t": "DAV – Übernachten am Berg", "url": "https://www.alpenverein.de/uebernachten-am-berg" }
-      ]
+     "t": "oesterreich.gv.at – Campen in Tirol",
+     "url": "https://www.oesterreich.gv.at/themen/reisen_und_freizeit/freizeit-in-der-natur/campen/Seite.3390007.html"
     }
-  ]
+   ]
+  },
+  {
+   "id": "T-tienda",
+   "region": "tirol",
+   "modalidades": [
+    "tienda"
+   ],
+   "si": {},
+   "estado": "prohibido",
+   "titulo": "Acampar con tienda fuera de campings está prohibido",
+   "condiciones": [
+    "La Tiroler Campinggesetz 2001 prohíbe pernoctar en tiendas u otros alojamientos móviles fuera de campings.",
+    "Solo el vivac en alta montaña queda exento (cambia a modo Vivac)."
+   ],
+   "fuentes": [
+    {
+     "t": "oesterreich.gv.at – Campen in Tirol",
+     "url": "https://www.oesterreich.gv.at/themen/reisen_und_freizeit/freizeit-in-der-natur/campen/Seite.3390007.html"
+    }
+   ]
+  },
+  {
+   "id": "T-bajo-bosque",
+   "region": "tirol",
+   "modalidades": [
+    "vivac"
+   ],
+   "si": {
+    "sobre_bosque": false
+   },
+   "estado": "prohibido",
+   "titulo": "Por debajo del límite del bosque: no se permite",
+   "condiciones": [
+    "La excepción tirolesa solo cubre el vivac en terreno de alta montaña por encima del límite del bosque."
+   ],
+   "fuentes": [
+    {
+     "t": "oesterreich.gv.at – Campen in Tirol",
+     "url": "https://www.oesterreich.gv.at/themen/reisen_und_freizeit/freizeit-in-der-natur/campen/Seite.3390007.html"
+    }
+   ]
+  },
+  {
+   "id": "T-vivac-paisaje",
+   "region": "tirol",
+   "modalidades": [
+    "vivac"
+   ],
+   "si": {
+    "sobre_bosque": true,
+    "proteccion_alguna": [
+     "landschaftsschutz",
+     "naturpark"
+    ]
+   },
+   "estado": "condiciones",
+   "titulo": "Vivac posible, dentro de un espacio protegido menos estricto",
+   "condiciones": [
+    "Una sola noche, improvisada (saco y funda, sin tienda montada).",
+    "Durante una ruta de montaña.",
+    "Revisa si el espacio tiene normas propias."
+   ],
+   "fuentes": [
+    {
+     "t": "oesterreich.gv.at – Campen in Tirol",
+     "url": "https://www.oesterreich.gv.at/themen/reisen_und_freizeit/freizeit-in-der-natur/campen/Seite.3390007.html"
+    }
+   ]
+  },
+  {
+   "id": "T-vivac-alta-montana",
+   "region": "tirol",
+   "modalidades": [
+    "vivac"
+   ],
+   "si": {
+    "sobre_bosque": true
+   },
+   "estado": "condiciones",
+   "titulo": "Vivac en alta montaña: permitido con condiciones",
+   "condiciones": [
+    "Una sola noche, improvisada (saco y funda, sin tienda montada).",
+    "Durante una ruta de montaña.",
+    "Por encima del límite del bosque.",
+    "El Alpenverein interpreta la norma de forma más estricta: sé discreto y no dejes rastro."
+   ],
+   "fuentes": [
+    {
+     "t": "oesterreich.gv.at – Campen in Tirol",
+     "url": "https://www.oesterreich.gv.at/themen/reisen_und_freizeit/freizeit-in-der-natur/campen/Seite.3390007.html"
+    }
+   ]
+  },
+  {
+   "id": "B-proteccion-estricta",
+   "region": "bayern",
+   "modalidades": [
+    "vivac",
+    "tienda"
+   ],
+   "si": {
+    "proteccion_alguna": [
+     "nationalpark",
+     "naturschutz"
+    ]
+   },
+   "estado": "prohibido",
+   "titulo": "Parque nacional o reserva natural: prohibido",
+   "condiciones": [
+    "En Baviera la pernocta libre está prohibida en parques nacionales y reservas naturales."
+   ],
+   "fuentes": [
+    {
+     "t": "Bergzeit – Wildcampen in Deutschland",
+     "url": "https://www.bergzeit.de/magazin/wildcampen-in-deutschland-wo-erlaubt/"
+    }
+   ]
+  },
+  {
+   "id": "B-resto",
+   "region": "bayern",
+   "modalidades": [
+    "vivac",
+    "tienda"
+   ],
+   "si": {},
+   "estado": "permiso",
+   "titulo": "Solo con permiso del propietario",
+   "condiciones": [
+    "Acampar o dormir al aire libre no está cubierto por el derecho de acceso bávaro: hace falta el permiso del propietario del terreno.",
+    "El DAV indica que un vivac planificado sin tienda suele tolerarse fuera de espacios protegidos, pero no es un derecho."
+   ],
+   "fuentes": [
+    {
+     "t": "Normativa de aplicación de la BayNatSchG (gesetze-bayern.de)",
+     "url": "https://www.gesetze-bayern.de/Content/Document/BayVV_7912_5_U_11632/true"
+    },
+    {
+     "t": "DAV – Übernachten am Berg",
+     "url": "https://www.alpenverein.de/uebernachten-am-berg"
+    }
+   ]
+  },
+  {
+   "id": "S-reserva",
+   "region": "salzburg",
+   "modalidades": [
+    "vivac",
+    "tienda"
+   ],
+   "si": {
+    "proteccion_alguna": [
+     "naturschutz",
+     "sonderschutz",
+     "ruhegebiet"
+    ]
+   },
+   "estado": "prohibido",
+   "titulo": "Reserva natural o zona de protección especial: prohibido",
+   "condiciones": [
+    "En reservas naturales y zonas de protección especial no se puede pernoctar.",
+    "Solo se tolera el vivac de emergencia."
+   ],
+   "fuentes": [
+    {
+     "t": "oesterreich.gv.at – Campen in Salzburg",
+     "url": "https://www.oesterreich.gv.at/themen/reisen_und_freizeit/freizeit-in-der-natur/campen/Seite.3390006.html"
+    }
+   ]
+  },
+  {
+   "id": "S-np-tienda",
+   "region": "salzburg",
+   "modalidades": [
+    "tienda"
+   ],
+   "si": {
+    "proteccion_alguna": [
+     "nationalpark"
+    ]
+   },
+   "estado": "prohibido",
+   "titulo": "Parque nacional Hohe Tauern: tienda prohibida",
+   "condiciones": [
+    "La ley del parque prohíbe acampar en la zona núcleo; solo admite el vivac alpino (sin tienda)."
+   ],
+   "fuentes": [
+    {
+     "t": "Salzburger Nationalparkgesetz 2014, § 7 (RIS)",
+     "url": "https://ris.bka.gv.at/Dokumente/Landesnormen/LSB40026405/LSB40026405.pdf"
+    }
+   ]
+  },
+  {
+   "id": "S-np-vivac",
+   "region": "salzburg",
+   "modalidades": [
+    "vivac"
+   ],
+   "si": {
+    "proteccion_alguna": [
+     "nationalpark"
+    ]
+   },
+   "estado": "condiciones",
+   "titulo": "Parque nacional Hohe Tauern: solo vivac alpino",
+   "condiciones": [
+    "La ley del parque exceptúa el vivac alpino: una noche, durante una ruta, sin tienda montada.",
+    "Nada de fuego y no dejes rastro."
+   ],
+   "fuentes": [
+    {
+     "t": "Salzburger Nationalparkgesetz 2014, § 7 (RIS)",
+     "url": "https://ris.bka.gv.at/Dokumente/Landesnormen/LSB40026405/LSB40026405.pdf"
+    }
+   ]
+  },
+  {
+   "id": "S-vivac-alto",
+   "region": "salzburg",
+   "modalidades": [
+    "vivac"
+   ],
+   "si": {
+    "sobre_bosque": true
+   },
+   "estado": "condiciones",
+   "titulo": "Vivac en alta montaña: posible con condiciones",
+   "condiciones": [
+    "Salzburgo no prohíbe en general pernoctar fuera de campings, pero cada municipio puede prohibirlo.",
+    "Por encima del bosque el terreno alpino está protegido: vivac discreto, una noche, sin tienda y sin dejar rastro."
+   ],
+   "fuentes": [
+    {
+     "t": "oesterreich.gv.at – Campen in Salzburg",
+     "url": "https://www.oesterreich.gv.at/themen/reisen_und_freizeit/freizeit-in-der-natur/campen/Seite.3390006.html"
+    }
+   ]
+  },
+  {
+   "id": "S-tienda-alto",
+   "region": "salzburg",
+   "modalidades": [
+    "tienda"
+   ],
+   "si": {
+    "sobre_bosque": true
+   },
+   "estado": "permiso",
+   "titulo": "Tienda en alta montaña: hace falta permiso",
+   "condiciones": [
+    "El terreno alpino por encima del bosque está protegido por la ley de naturaleza de Salzburgo: cualquier intervención necesita autorización."
+   ],
+   "fuentes": [
+    {
+     "t": "oesterreich.gv.at – Campen in Salzburg",
+     "url": "https://www.oesterreich.gv.at/themen/reisen_und_freizeit/freizeit-in-der-natur/campen/Seite.3390006.html"
+    }
+   ]
+  },
+  {
+   "id": "S-resto",
+   "region": "salzburg",
+   "modalidades": [
+    "vivac",
+    "tienda"
+   ],
+   "si": {},
+   "estado": "permiso",
+   "titulo": "Por debajo del bosque: con permiso del propietario",
+   "condiciones": [
+    "No hay prohibición general, pero los municipios pueden prohibirlo y los prados y pastos son privados.",
+    "Pide permiso al propietario. En el bosque está prohibido sin su consentimiento."
+   ],
+   "fuentes": [
+    {
+     "t": "oesterreich.gv.at – Campen in Salzburg",
+     "url": "https://www.oesterreich.gv.at/themen/reisen_und_freizeit/freizeit-in-der-natur/campen/Seite.3390006.html"
+    }
+   ]
+  },
+  {
+   "id": "O-proteccion",
+   "region": "oberoesterreich",
+   "modalidades": [
+    "vivac",
+    "tienda"
+   ],
+   "si": {
+    "proteccion_alguna": [
+     "nationalpark",
+     "naturschutz",
+     "sonderschutz",
+     "ruhegebiet"
+    ]
+   },
+   "estado": "prohibido",
+   "titulo": "Parque nacional o reserva natural: prohibido",
+   "condiciones": [
+    "En el Parque Nacional Kalkalpen y en las reservas naturales no se puede pernoctar.",
+    "Solo se tolera el vivac de emergencia."
+   ],
+   "fuentes": [
+    {
+     "t": "oesterreich.gv.at – Campen in Oberösterreich",
+     "url": "https://www.oesterreich.gv.at/de/themen/reisen_und_freizeit/freizeit-in-der-natur/campen/Seite.3390005.html"
+    },
+    {
+     "t": "Der Standard – Zelten und Biwakieren im Gebirge",
+     "url": "https://derstandard.at/2000002170723/Zelten-und-Biwakieren-im-Gebirge-kann-teuer-werden"
+    }
+   ]
+  },
+  {
+   "id": "O-alto",
+   "region": "oberoesterreich",
+   "modalidades": [
+    "vivac",
+    "tienda"
+   ],
+   "si": {
+    "sobre_bosque": true
+   },
+   "estado": "condiciones",
+   "titulo": "Por encima del bosque: se puede, con condiciones",
+   "condiciones": [
+    "La ley de turismo de Alta Austria deja libre el terreno alpino por encima del límite del bosque para quien va a pie, y se entiende que incluye descansar y acampar.",
+    "No vale en zonas de pasto: apártate del ganado.",
+    "Los municipios pueden poner restricciones. Una noche, discreto y sin fuego."
+   ],
+   "fuentes": [
+    {
+     "t": "oesterreich.gv.at – Campen in Oberösterreich",
+     "url": "https://www.oesterreich.gv.at/de/themen/reisen_und_freizeit/freizeit-in-der-natur/campen/Seite.3390005.html"
+    },
+    {
+     "t": "Der Standard – Zelten und Biwakieren im Gebirge",
+     "url": "https://derstandard.at/2000002170723/Zelten-und-Biwakieren-im-Gebirge-kann-teuer-werden"
+    }
+   ]
+  },
+  {
+   "id": "O-resto",
+   "region": "oberoesterreich",
+   "modalidades": [
+    "vivac",
+    "tienda"
+   ],
+   "si": {},
+   "estado": "permiso",
+   "titulo": "Por debajo del bosque: con permiso del propietario",
+   "condiciones": [
+    "No hay prohibición general, pero los municipios pueden prohibirlo y el terreno es privado.",
+    "Pide permiso al propietario. En el bosque está prohibido sin su consentimiento."
+   ],
+   "fuentes": [
+    {
+     "t": "oesterreich.gv.at – Campen in Oberösterreich",
+     "url": "https://www.oesterreich.gv.at/de/themen/reisen_und_freizeit/freizeit-in-der-natur/campen/Seite.3390005.html"
+    },
+    {
+     "t": "Der Standard – Zelten und Biwakieren im Gebirge",
+     "url": "https://derstandard.at/2000002170723/Zelten-und-Biwakieren-im-Gebirge-kann-teuer-werden"
+    }
+   ]
+  }
+ ]
 }

@@ -197,7 +197,7 @@ export function agruparSitios(ok, D, extra) {
     const { p, area, agua, refugio, puntos, nota, partes } = puntuados[i];
     sitios.push({ lon: p.lon, lat: p.lat, e: p.e, s: Math.round(p.s), d: Math.round(p.d), estado: p.estado, regla: p.regla, area, agua: agua != null ? Math.round(agua) : null, refugio, puntos, nota, partes });
     cerca(p, SEP, (j) => { fuera[j] = 1; });
-    if (sitios.length >= 400) break;
+    if (sitios.length >= (extra.max ?? 400)) break;
   }
   sitios.forEach((s, i) => { s.n = i + 1; });
   return sitios;
