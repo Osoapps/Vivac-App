@@ -11,24 +11,136 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Montserrat:wght@600;700;800&family=Inter:wght@400;500;600;700&display=swap">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.css">
 <style>
-:root{--noche:#102336;--indigo:#262452;--ambar:#E79B52;--crema:#F5E3B3;--pino:#102336;--nieve:#102336;--tinta:#F5E3B3;--gris:#b9c3cf;--tile:#1b3550;--linea:#2c4a66}
+/* Estilo "Vivac Estrellado": azul noche, índigo, ámbar del saco y crema lunar */
+:root{--noche:#102336;--indigo:#262452;--ambar:#E79B52;--crema:#F5E3B3;--gris:#b9c3cf;--tile:#1b3550;--linea:#2c4a66;--verde:#2e9e4f;--amarillo:#e8a317;--rojo:#c8312b;--arriba:calc(60px + env(safe-area-inset-top))}
 *{box-sizing:border-box;min-width:0}
-html,body{margin:0;height:100%;background:var(--pino);color:var(--tinta);font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden}
-button{font:inherit;cursor:pointer;min-height:44px;border-radius:10px;border:0}
-button:focus-visible,a:focus-visible,input:focus-visible{outline:3px solid var(--ambar);outline-offset:2px}
-#barra{position:fixed;inset:0 0 auto;z-index:5;display:flex;align-items:center;gap:10px;padding:calc(8px + env(safe-area-inset-top)) 12px 8px;background:var(--pino);color:#fff}
-#barra h1{font-size:18px;margin:0;flex:1;letter-spacing:.01em}
-.modos{display:flex;background:#0e231d;border-radius:12px;padding:3px}
-.modos button{background:transparent;color:#cfe0d8;padding:0 14px;min-height:38px}
-.modos button[aria-pressed=true]{background:#fff;color:var(--pino);font-weight:600}
-#mapa{position:fixed;inset:0;top:calc(60px + env(safe-area-inset-top))}
+html,body{margin:0;height:100%;background:var(--noche);color:var(--crema);font:16px/1.45 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden}
+button,input,select{font:inherit}
+button{cursor:pointer;min-height:44px;border-radius:10px;border:0}
+button:focus-visible,a:focus-visible,input:focus-visible{outline:3px solid var(--crema);outline-offset:2px}
+[hidden]{display:none!important}
+#barra{position:fixed;inset:0 0 auto;z-index:5;display:flex;align-items:center;gap:10px;padding:calc(8px + env(safe-area-inset-top)) 12px 8px;background:var(--noche);border-bottom:1px solid var(--linea)}
+#barra h1{display:flex;align-items:center;gap:10px;flex:1;margin:0;font:800 19px Montserrat,system-ui,sans-serif;letter-spacing:.01em}
+#barra h1 img{width:32px;height:32px;border-radius:8px;flex:none}
+.modos{display:flex;background:var(--indigo);border-radius:12px;padding:3px}
+.modos button{background:transparent;color:#cfcbe8;padding:0 14px;min-height:38px}
+.modos button[aria-pressed=true]{background:var(--ambar);color:var(--noche);font-weight:600}
+#mapa{position:fixed;inset:0;top:var(--arriba)}
+
+/* Barra de búsqueda y filtros */
+#busqueda{position:fixed;z-index:5;left:12px;right:60px;top:calc(var(--arriba) + 10px)}
+.caja{display:flex;align-items:center;gap:6px;background:var(--noche);border:1px solid var(--linea);border-radius:14px;box-shadow:0 4px 16px #0006;padding:0 6px 0 12px}
+.caja svg{flex:none;color:var(--gris)}
+#q{flex:1;min-height:46px;background:none;border:0;color:var(--crema);font-size:16px;outline:none}
+#q::placeholder{color:#8fa0b3}
+#q::-webkit-search-cancel-button{-webkit-appearance:none;display:none}
+#q-borrar{background:none;color:var(--gris);min-height:40px;padding:0 8px}
+#resultados{list-style:none;margin:6px 0 0;padding:4px;background:var(--noche);border:1px solid var(--linea);border-radius:14px;box-shadow:0 6px 20px #0008;max-height:55vh;overflow:auto}
+#resultados button{width:100%;display:flex;align-items:center;gap:10px;background:none;color:var(--crema);text-align:left;padding:8px 10px;min-height:48px}
+#resultados button:hover,#resultados button:focus-visible{background:var(--tile)}
+#resultados .tipo{flex:none;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--noche);background:var(--gris);border-radius:6px;padding:2px 6px}
+#resultados .tipo.zona{background:var(--ambar)}
+#resultados small{display:block;color:var(--gris);font-size:12.5px}
+#resultados .nada{padding:10px;color:var(--gris);font-size:14px}
+#btn-filtros{margin-top:8px;display:inline-flex;align-items:center;gap:8px;background:var(--noche);color:var(--crema);border:1px solid var(--linea);border-radius:99px;box-shadow:0 4px 16px #0006;padding:0 14px;min-height:40px;font-size:14px;font-weight:600;max-width:100%}
+#btn-filtros span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#btn-filtros svg{flex:none;color:var(--ambar)}
+
+/* Botones inferiores */
 #acciones{position:fixed;z-index:4;left:12px;right:12px;bottom:calc(14px + env(safe-area-inset-bottom));display:flex;gap:8px}
-#acciones button{background:#fff;color:var(--pino);padding:0 16px;box-shadow:0 2px 8px #0003;font-weight:600}
-#btn-preparar{flex:1;background:var(--pino)!important;color:#fff!important}
-#btn-preparar:disabled{opacity:.6}
+#acciones button{background:var(--noche);color:var(--crema);border:1px solid var(--linea);box-shadow:0 2px 10px #0006;padding:0 16px;font-weight:600}
+#btn-zonas{flex:1;background:var(--ambar)!important;color:var(--noche)!important;border-color:var(--ambar)!important}
+
+/* Paneles */
+.panel{position:fixed;z-index:6;left:0;right:0;bottom:0;max-height:74vh;overflow:auto;background:var(--noche);color:var(--crema);border-top:1px solid var(--linea);border-radius:18px 18px 0 0;padding:14px 18px calc(18px + env(safe-area-inset-bottom));box-shadow:0 -4px 20px #0006}
+.panel h2{font:700 19px/1.25 Montserrat,system-ui,sans-serif;margin:0}
+.panel .cerrar{position:sticky;top:0;float:right;background:var(--tile);color:var(--crema);padding:0 14px;z-index:1}
+.sub{margin:2px 0 0;font-size:14px;color:var(--gris)}
+.nota{font-size:13px;color:var(--gris)}
+.cab{display:flex;gap:12px;align-items:center;margin-top:4px}
+.num{flex:none;width:34px;height:34px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-weight:700}
+.datos{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin:14px 0;text-align:center}
+.datos div{background:var(--tile);border-radius:10px;padding:8px 2px}.datos b{display:block;font-size:15px}.datos span{font-size:12px;color:var(--gris)}
+.desglose{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px 6px;margin:-4px 0 14px;font-size:12px;color:var(--gris)}
+.desglose span{grid-row:1;height:6px;background:var(--linea);border-radius:3px;overflow:hidden}.desglose span i{display:block;height:100%;background:var(--ambar)}
+.desglose b{grid-row:2;font-weight:500;text-align:center}
+.botones{display:flex;gap:8px;flex-wrap:wrap}
+.primario{flex:1;background:var(--ambar);color:var(--noche);font-weight:600;padding:0 16px}
+.secundario{background:var(--tile);color:var(--crema);font-weight:600;padding:0 16px}
+a.boton{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:44px;border-radius:10px;padding:0 14px;text-decoration:none;font-weight:600}
+.externos{display:grid;grid-template-columns:1.25fr 1fr auto;gap:8px;margin-top:8px}
+.externos a,.externos button{font-size:14px;white-space:nowrap;padding:0 10px}
+.externos .mapsme{background:#2b6a3f;color:#fff}
+.externos .otra,.externos button{background:var(--tile);color:var(--crema)}
+.enlace{background:none;color:var(--ambar);text-decoration:underline;padding:0;margin-top:6px;font-size:14px;min-height:36px}
+.lista{list-style:none;margin:6px 0 0;padding:0}
+.lista button{width:100%;display:flex;align-items:center;gap:12px;background:none;color:var(--crema);text-align:left;padding:10px 0;border-bottom:1px solid var(--linea);border-radius:0}
+.lista .num{width:30px;height:30px;font-size:14px}.lista .txt{flex:1}.lista small{display:block;color:var(--gris);font-size:13px}.lista em{color:#ffb08f;font-style:normal;font-weight:600}
+.lista .est{font-size:12px;font-weight:600;white-space:nowrap}
+.lista .nada{color:var(--gris);padding:10px 0}
+
+/* Filtros */
+.grupo{margin:16px 0 0}
+.grupo>p{margin:0 0 6px;font-size:14px;font-weight:600}
+.grupo>p small{font-weight:400;color:var(--gris)}
+.seg{display:flex;background:var(--tile);border-radius:12px;padding:3px;gap:2px}
+.seg button{flex:1;background:none;color:var(--crema);min-height:40px;border-radius:9px;font-size:14px;padding:0 4px}
+.seg button[aria-pressed=true]{background:var(--ambar);color:var(--noche);font-weight:700}
+.interruptor{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:44px;font-size:15px}
+.interruptor input{width:22px;height:22px;accent-color:var(--ambar)}
+#filtros-ver{width:100%;margin-top:18px}
+
+/* Zonas */
+#zonas-orden{margin:12px 0 4px}
+.zona-fila{width:100%;display:flex;align-items:center;gap:10px;background:none;color:var(--crema);text-align:left;padding:10px 0;border-bottom:1px solid var(--linea);border-radius:0}
+.zona-fila .txt{flex:1}.zona-fila small{display:block;color:var(--gris);font-size:13px}
+.recuento{display:flex;gap:4px;flex:none}
+.recuento span{min-width:28px;height:24px;border-radius:99px;display:inline-flex;align-items:center;justify-content:center;font-size:12.5px;font-weight:700;padding:0 7px}
+.recuento .v{background:var(--verde);color:#fff}.recuento .a{background:var(--amarillo);color:#1d1500}.recuento .r{background:var(--rojo);color:#fff}
+.bajada{font-size:11px;font-weight:700;color:var(--noche);background:var(--crema);border-radius:6px;padding:1px 6px;margin-left:6px;vertical-align:2px}
+#zona-recuento{margin:12px 0 4px}
+#zona-descarga{margin-top:14px;background:var(--tile);border-radius:12px;padding:12px}
+#zona-descarga p{margin:0 0 8px;font-size:14px}
+.barra{height:6px;background:#ffffff22;border-radius:3px;overflow:hidden;margin-top:8px}
+.barra i{display:block;height:100%;width:0;background:var(--ambar);transition:width .3s}
+
+/* Ficha legal */
+.veredicto{display:inline-block;margin-top:4px;font-size:14px;color:var(--gris)}
+.veredicto span{display:inline-block;background:var(--c);color:#fff;font-weight:700;padding:3px 10px;border-radius:99px}
+#ficha h2{margin:10px 0 6px}
+#ficha ul{margin:6px 0 10px;padding-left:20px}
+#ficha dl{display:grid;grid-template-columns:6.5em 1fr;gap:6px 10px;margin:10px 0;font-size:15px}
+#ficha dt{color:var(--gris)}#ficha dd{margin:0}
+.fuentes{font-size:14px}.fuentes a{color:var(--ambar)}
+.fecha{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--gris);margin:8px 0}
+.fecha input{font-size:16px;padding:6px 8px;border:1px solid var(--linea);border-radius:8px;background:var(--tile);color:var(--crema);color-scheme:dark}
+#perfil{margin:10px 0 0}
+.fila-dist{display:flex;align-items:center;gap:10px;font-size:14px;color:var(--gris)}.fila-dist b{color:var(--ambar);white-space:nowrap;min-width:4.5em;text-align:right}
+input[type=range]{width:100%;accent-color:var(--ambar);height:32px;margin:0}
+
+/* Leyenda, avisos */
+#leyenda{position:fixed;z-index:4;left:12px;top:calc(var(--arriba) + 112px);background:#102336f0;border-radius:12px;padding:8px 12px;box-shadow:0 2px 8px #0006;font-size:14px;max-height:58vh;overflow:auto}
+#leyenda ul{list-style:none;margin:0;padding:0}#leyenda li{display:flex;align-items:center;gap:8px;line-height:1.9}
+#leyenda i{width:14px;height:14px;border-radius:3px;display:inline-block;flex:none}
+#leyenda i.punto{border-radius:50%;outline:2px solid #fff;outline-offset:-1px}
+#leyenda i.linea{height:0;border-radius:0;width:18px}#leyenda li.sub{font-weight:600;margin-top:4px}
+#leyenda li.nota-ley{display:block;max-width:15em;line-height:1.35;font-size:12.5px;color:var(--gris);margin:2px 0 4px}
+#leyenda i.zona-prohibida{background:var(--rojo);opacity:.45}#leyenda i.zona-sin-normas{background:#5d6662;opacity:.5}#leyenda i.tenue{background:#8a8f98;opacity:.3}
+#leyenda .interruptor{min-height:36px;font-weight:500;justify-content:flex-start}
+#aviso{position:fixed;z-index:8;left:12px;right:12px;top:calc(var(--arriba) + 10px);box-shadow:0 2px 10px #0008;background:var(--indigo);color:var(--crema);border-radius:12px;padding:12px 14px;font-size:15px}
+#offline{position:fixed;z-index:4;right:12px;bottom:calc(70px + env(safe-area-inset-bottom));background:var(--noche);color:var(--crema);border:1px solid var(--linea);border-radius:99px;padding:4px 12px;font-size:13px;font-weight:600}
+#cargando{position:fixed;z-index:4;left:12px;right:12px;bottom:calc(72px + env(safe-area-inset-bottom));background:#102336f0;border:1px solid var(--linea);border-radius:12px;padding:12px 14px;font-size:15px}
+#motivo{position:fixed;z-index:4;left:12px;right:72px;top:calc(var(--arriba) + 112px);background:var(--noche);border-radius:14px;padding:12px 14px 10px;box-shadow:0 4px 16px #0006;border-left:6px solid #8a8f98;font-size:14px;line-height:1.4}
+#motivo[data-tipo=prohibido]{border-left-color:var(--rojo)}
+#motivo[data-tipo=prohibido] #motivo-titulo::before{content:"⛔ "}
+#motivo[data-tipo=sin-normas] #motivo-titulo::before{content:"❔ "}
+#motivo p{margin:0}#motivo-titulo{font:700 16px Montserrat,system-ui,sans-serif;margin-bottom:4px!important}
+#motivo b{color:var(--ambar)}
+#motivo .botones{margin-top:10px}
+#motivo .botones button{min-height:36px;padding:0 12px;border-radius:99px;font-size:13px;font-weight:600;background:var(--tile);color:var(--crema)}
+#motivo #motivo-ir{background:var(--ambar);color:var(--noche)}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
-
 </head>
 <body>
 <header id="barra">
@@ -41,179 +153,106 @@ button:focus-visible,a:focus-visible,input:focus-visible{outline:3px solid var(-
 
 <div id="mapa" role="application" aria-label="Mapa"></div>
 
-<style>
-.panel{position:fixed;z-index:6;left:0;right:0;bottom:0;max-height:72vh;overflow:auto;background:var(--nieve);border-radius:18px 18px 0 0;padding:14px 18px calc(18px + env(safe-area-inset-bottom));box-shadow:0 -4px 20px #0004}
-.panel .cerrar{position:sticky;top:0;float:right;background:#e4e8e3;color:var(--tinta);padding:0 14px}
-.veredicto{display:inline-block;margin-top:4px;font-size:14px;color:var(--gris)}
-.veredicto span{display:inline-block;background:var(--c);color:#fff;font-weight:700;padding:3px 10px;border-radius:99px}
-#ficha h2{font-size:19px;line-height:1.25;margin:10px 0 6px}
-#ficha ul{margin:6px 0 10px;padding-left:20px}
-#ficha dl{display:grid;grid-template-columns:6.5em 1fr;gap:6px 10px;margin:10px 0;font-size:15px}
-#ficha dt{color:var(--gris)}#ficha dd{margin:0}
-.fuentes{font-size:14px}.fuentes a{color:var(--pino)}
-.nota{font-size:13px;color:var(--gris)}
-.fecha{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--gris);margin:8px 0}
-.fecha input{font:inherit;font-size:16px;padding:6px 8px;border:1px solid #c9cfc9;border-radius:8px;background:#fff}
-#zonas ul{list-style:none;padding:0;margin:12px 0 0}
-#zonas li{display:flex;gap:8px;align-items:stretch;margin-bottom:8px}
-.zona-ir{flex:1;text-align:left;background:#fff;border:1px solid #d6dbd5!important;color:var(--tinta);padding:8px 12px}
-.zona-ir small{display:block;color:var(--gris)}
-.zona-borrar{background:#f4dcda;color:#8c201b;padding:0 12px}
-.nada{color:var(--gris)}
-#leyenda{position:fixed;z-index:4;left:12px;top:calc(128px + env(safe-area-inset-top));background:#fffe;border-radius:12px;padding:8px 12px;box-shadow:0 2px 8px #0003;font-size:14px}
-#leyenda ul{list-style:none;margin:0;padding:0}#leyenda li{display:flex;align-items:center;gap:8px;line-height:1.9}
-#leyenda i{width:14px;height:14px;border-radius:3px;display:inline-block}
-#leyenda i.punto{border-radius:50%;outline:2px solid #fff;outline-offset:-1px}#leyenda i.pasillo{width:22px;height:12px;border-radius:6px;background:#17332b;opacity:.18}.interruptor{display:flex;align-items:center;gap:8px;font-weight:500;min-height:36px}.interruptor input{width:20px;height:20px;accent-color:#17332b}
-#leyenda i.linea{height:0;border-radius:0;width:18px}#leyenda li.sub{font-weight:600;margin-top:4px}#leyenda{max-height:60vh;overflow:auto}
-#leyenda i.zona-prohibida{background:#c8312b;opacity:.45}#leyenda i.zona-sin-normas{background:#5d6662;opacity:.5}
-#leyenda i.tenue{background:#8a8f98;opacity:.3;outline:1px solid #8a8f98}
-#progreso{position:fixed;z-index:7;left:12px;right:12px;top:calc(70px + env(safe-area-inset-top));background:var(--pino);color:#fff;border-radius:12px;padding:10px 14px;box-shadow:0 2px 10px #0005;font-size:14px}
-#progreso div{height:6px;background:#ffffff33;border-radius:3px;margin-top:8px;overflow:hidden}
-#progreso-barra{height:100%;width:0;background:var(--ambar);transition:width .3s}
-#aviso{position:fixed;z-index:8;left:12px;right:12px;top:calc(70px + env(safe-area-inset-top));box-shadow:0 2px 10px #0005;background:#222;color:#fff;border-radius:12px;padding:12px 14px;font-size:15px}
-#offline{position:fixed;z-index:4;right:12px;bottom:calc(70px + env(safe-area-inset-bottom));background:#fff;color:var(--pino);border-radius:99px;padding:4px 12px;font-size:13px;font-weight:600;box-shadow:0 2px 6px #0003}
-#vacio{position:fixed;z-index:3;left:12px;right:12px;bottom:calc(72px + env(safe-area-inset-bottom));background:#fffe;border-radius:12px;padding:12px 14px;font-size:15px;box-shadow:0 2px 8px #0003}
-</style>
-
-<div id="leyenda" hidden><ul id="leyenda-lista"></ul></div>
-
-<p id="vacio" hidden>Acerca el mapa a la zona donde quieres dormir (máx. 600 km²) y pulsa <b>Preparar zona</b>. La app buscará sitios de vivac junto a los senderos. Necesita conexión una vez; después funciona sin cobertura.</p>
-
-<style>
-#buscar{position:fixed;z-index:5;left:12px;right:60px;top:calc(70px + env(safe-area-inset-top));background:#fff;border-radius:16px;box-shadow:0 4px 16px #0003}
-#buscar-pill{width:100%;display:flex;justify-content:space-between;align-items:center;gap:8px;background:none;color:var(--tinta);padding:0 14px;font-weight:600;font-size:14px;text-align:left}
-#buscar-pill svg{flex:none;transition:transform .2s}#buscar-pill[aria-expanded=true] svg{transform:rotate(180deg)}
-#buscar-cuerpo{padding:0 14px 12px}
-#buscar .fila{display:flex;justify-content:space-between;align-items:baseline;font-size:14px}#buscar .fila b{color:var(--pino);font-size:16px}
-input[type=range]{width:100%;accent-color:var(--pino);height:32px;margin:0}
-.chips{display:flex;gap:6px;flex-wrap:wrap}
-.chips button{min-height:36px;border-radius:99px;padding:0 12px;font-size:13px;background:#fff;border:1px solid #c9cfc9;color:var(--tinta)}
-.chips button[aria-pressed=true]{background:var(--pino);border-color:var(--pino);color:#fff;font-weight:600}
-.cab{display:flex;gap:12px;align-items:center;margin-top:4px}
-.num{flex:none;width:34px;height:34px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-weight:700}
-#sitio h2,#panel-ruta h2{margin:0;font-size:19px;line-height:1.25}
-#sitio-sub,.resumen{margin:2px 0 0;font-size:14px;color:var(--gris)}
-.datos{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin:14px 0;text-align:center}
-.datos div{background:#eef1ec;border-radius:10px;padding:8px 2px}.datos b{display:block;font-size:15px}.datos span{font-size:12px;color:var(--gris)}
-.botones{display:flex;gap:8px}
-.desglose{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px 6px;margin:-4px 0 14px;font-size:12px;color:var(--gris)}
-.desglose span{grid-row:1;height:6px;background:#e4e8e3;border-radius:3px;overflow:hidden}.desglose span i{display:block;height:100%;background:var(--pino)}
-.desglose b{grid-row:2;font-weight:500;text-align:center}
-#leyenda li.nota-ley{display:block;max-width:15em;line-height:1.35;font-size:12.5px;color:var(--gris);margin:2px 0 4px}
-.primario{flex:1;background:var(--pino);color:#fff;font-weight:600;padding:0 16px}
-.secundario{background:#e4e8e3;color:var(--pino);font-weight:600;padding:0 16px}
-.enlace{background:none;color:var(--pino);text-decoration:underline;padding:0;margin-top:6px;font-size:14px}
-#perfil{margin:10px 0 0}
-.fila-dist{display:flex;align-items:center;gap:10px;font-size:14px;color:var(--gris)}.fila-dist b{color:var(--pino);white-space:nowrap;min-width:4.5em;text-align:right}
-.lista{list-style:none;margin:6px 0 0;padding:0}
-.lista button{width:100%;display:flex;align-items:center;gap:12px;background:none;color:var(--tinta);text-align:left;padding:10px 0;border-bottom:1px solid #e4e8e3;border-radius:0}
-.lista .num{width:30px;height:30px;font-size:14px}.lista .txt{flex:1}.lista small{display:block;color:var(--gris);font-size:13px}.lista em{color:#a2341f;font-style:normal;font-weight:600}
-.lista .est{font-size:12px;font-weight:600;white-space:nowrap}
-</style>
-
-<section id="buscar" aria-label="Buscar sitios de vivac">
-  <button id="buscar-pill" aria-expanded="false" aria-controls="buscar-cuerpo"><span id="buscar-resumen">Sitios de vivac</span>
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg></button>
-  <div id="buscar-cuerpo" hidden>
-    <label class="fila" for="dist"><span>Buscar hasta</span><b id="dist-txt">150 m del sendero</b></label>
-    <input id="dist" type="range" min="50" max="300" step="50" value="150">
-    <div class="chips" role="group" aria-label="Filtros">
-      <button data-filtro="agua" aria-pressed="false">Junto a agua</button>
-      <button data-filtro="llano" aria-pressed="false">Muy llano</button>
-      <button data-filtro="refugio" aria-pressed="false">Cerca de refugio</button>
-    </div>
+<div id="busqueda">
+  <div class="caja" role="search">
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-4-4"></path></svg>
+    <input id="q" type="search" placeholder="Zona, pico, refugio o pueblo" autocomplete="off" aria-label="Buscar zona, pico, refugio o pueblo" aria-controls="resultados">
+    <button id="q-borrar" hidden aria-label="Borrar búsqueda">✕</button>
   </div>
-</section>
+  <ul id="resultados" hidden aria-label="Resultados"></ul>
+  <button id="btn-filtros" aria-haspopup="dialog">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M4 6h16M7 12h10M10 18h4"></path></svg>
+    <span id="filtros-resumen">Cargando sitios…</span>
+  </button>
+</div>
 
 <section id="motivo" hidden role="status" aria-live="polite">
   <p id="motivo-titulo"></p>
   <p id="motivo-texto"></p>
   <div class="botones"><button id="motivo-norma">Ver normativa</button><button id="motivo-ir">Ir al sitio más cercano</button></div>
 </section>
-<style>
-#motivo{position:fixed;z-index:5;left:12px;right:72px;top:calc(128px + env(safe-area-inset-top));background:var(--noche);color:var(--crema);border-radius:14px;padding:12px 14px 10px;box-shadow:0 4px 16px #0006;border-left:6px solid #8a8f98;font-size:14px;line-height:1.4}
-#motivo[data-tipo=prohibido]{border-left-color:#c8312b}
-#motivo[data-tipo=prohibido] #motivo-titulo::before{content:"⛔ "}
-#motivo[data-tipo=sin-normas] #motivo-titulo::before{content:"❔ "}
-#motivo p{margin:0}#motivo-titulo{font:700 16px Montserrat,system-ui,sans-serif;margin-bottom:4px!important}
-#motivo b{color:var(--ambar)}
-#motivo .botones{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
-#motivo .botones button{min-height:36px;padding:0 12px;border-radius:99px;font-size:13px;font-weight:600;background:#1b3550;color:var(--crema)}
-#motivo #motivo-ir{background:var(--ambar);color:var(--noche)}
-</style>
+
+<div id="leyenda" hidden><ul id="leyenda-lista"></ul></div>
+<p id="cargando" hidden></p>
 
 <div id="acciones">
   <button id="btn-leyenda" aria-label="Mostrar u ocultar leyenda">Leyenda</button>
-  <button id="btn-zonas">Zonas</button>
-  <button id="btn-preparar">Preparar zona</button>
+  <button id="btn-zonas">Elegir zona</button>
 </div>
 
-<div id="progreso" hidden role="status"><span id="progreso-texto"></span><div><div id="progreso-barra"></div></div></div>
 <div id="aviso" hidden role="alert"></div>
 <div id="offline" hidden>Sin conexión</div>
 
-<section id="ficha" class="panel" hidden aria-label="Ficha del punto">
-  <button id="ficha-cerrar" class="cerrar">Cerrar</button>
-  <div id="ficha-cuerpo"></div>
-  <label class="fecha">Fecha para el sol <input id="fecha" type="date"></label>
+<section id="filtros" class="panel" hidden aria-label="Filtros" role="dialog">
+  <button id="filtros-cerrar" class="cerrar">Cerrar</button>
+  <h2>Filtrar sitios</h2>
+  <p class="sub">Se aplican al mapa y a la lista de zonas.</p>
+  <div class="grupo"><p>Nota mínima</p>
+    <div class="seg" data-filtro="nota"><button data-v="0">Todas</button><button data-v="5">5+</button><button data-v="7">7+</button><button data-v="8">8+</button></div></div>
+  <div class="grupo"><p>Distancia al sendero <small>como máximo</small></p>
+    <div class="seg" data-filtro="dist"><button data-v="50">50 m</button><button data-v="100">100 m</button><button data-v="150">150 m</button><button data-v="200">200 m</button><button data-v="300">300 m</button></div></div>
+  <div class="grupo"><p>Agua cerca</p>
+    <div class="seg" data-filtro="agua"><button data-v="0">Da igual</button><button data-v="400">≤ 400 m</button><button data-v="150">≤ 150 m</button></div></div>
+  <div class="grupo"><p>Refugio cerca</p>
+    <div class="seg" data-filtro="refugio"><button data-v="0">Da igual</button><button data-v="3000">≤ 3 km</button><button data-v="1500">≤ 1,5 km</button></div></div>
+  <div class="grupo"><p>Altitud mínima</p>
+    <div class="seg" data-filtro="alt"><button data-v="0">Da igual</button><button data-v="1500">1.500 m</button><button data-v="2000">2.000 m</button><button data-v="2500">2.500 m</button></div></div>
+  <button id="filtros-ver" class="primario">Ver sitios</button>
+  <button id="filtros-reset" class="enlace">Quitar filtros</button>
+</section>
+
+<section id="zonas" class="panel" hidden aria-label="Elegir zona">
+  <button id="zonas-cerrar" class="cerrar">Cerrar</button>
+  <h2>Elegir zona</h2>
+  <p class="sub" id="zonas-sub"></p>
+  <div class="seg" id="zonas-orden" role="group" aria-label="Ordenar zonas">
+    <button data-orden="buenos" aria-pressed="true">Mejores</button><button data-orden="cerca" aria-pressed="false">Cerca</button><button data-orden="nombre" aria-pressed="false">A–Z</button><button data-orden="bajadas" aria-pressed="false">Descargadas</button>
+  </div>
+  <ul id="zonas-lista" class="lista"></ul>
+</section>
+
+<section id="zona" class="panel" hidden aria-label="Zona">
+  <button id="zona-cerrar" class="cerrar">Cerrar</button>
+  <h2 id="zona-titulo"></h2>
+  <p class="sub" id="zona-sub"></p>
+  <div class="recuento" id="zona-recuento"></div>
+  <div id="zona-descarga">
+    <p id="zona-descarga-txt"></p>
+    <div class="botones"><button id="zona-bajar" class="primario">Descargar para usar sin conexión</button><button id="zona-borrar" class="secundario" hidden>Borrar</button></div>
+    <div class="barra" id="zona-barra" hidden><i></i></div>
+  </div>
+  <p class="sub" style="margin-top:14px">Mejores sitios de la zona</p>
+  <ul id="zona-lista" class="lista"></ul>
 </section>
 
 <section id="sitio" class="panel" hidden aria-label="Sitio de vivac">
   <button id="sitio-cerrar" class="cerrar">Cerrar</button>
-  <div class="cab"><span id="sitio-num" class="num"></span><div><h2 id="sitio-titulo"></h2><p id="sitio-sub"></p></div></div>
+  <div class="cab"><span id="sitio-num" class="num"></span><div><h2 id="sitio-titulo"></h2><p id="sitio-sub" class="sub"></p></div></div>
   <div id="sitio-datos" class="datos"></div>
   <div id="sitio-nota" class="desglose" aria-label="Desglose de la nota"></div>
   <div class="botones"><button id="btn-ruta" class="primario">Ruta hasta aquí</button><button id="btn-siguiente" class="secundario">Siguiente ›</button></div>
+  <div class="externos">
+    <a id="btn-mapsme" class="boton mapsme" href="#">Abrir en Maps.me</a>
+    <a id="btn-geo" class="boton otra" href="#">Otra app</a>
+    <button id="btn-copiar" aria-label="Copiar coordenadas">Copiar</button>
+  </div>
   <button id="btn-normativa" class="enlace">Normativa y detalles del sitio</button>
 </section>
 
 <section id="panel-ruta" class="panel" hidden aria-label="Ruta hasta el sitio">
   <button id="ruta-cerrar" class="cerrar">Volver</button>
   <h2 id="ruta-titulo"></h2>
-  <p id="ruta-resumen" class="resumen"></p>
+  <p id="ruta-resumen" class="sub"></p>
   <div id="perfil"></div>
-  <div class="fila-dist"><label for="dist2">Hasta</label><input id="dist2" type="range" min="50" max="300" step="50" value="150"><b id="dist2-txt">150 m</b></div>
   <label class="fecha">Hora de salida <input id="salida" type="time"></label>
   <ul id="ruta-lista" class="lista"></ul>
 </section>
 
-<section id="zonas" class="panel" hidden aria-label="Zonas guardadas">
-  <button id="zonas-cerrar" class="cerrar">Cerrar</button>
-  <h2 style="margin:6px 0 0;font-size:19px">Zonas guardadas</h2>
-  <ul id="zonas-lista"></ul>
+<section id="ficha" class="panel" hidden aria-label="Normativa del punto">
+  <button id="ficha-cerrar" class="cerrar">Cerrar</button>
+  <div id="ficha-cuerpo"></div>
+  <label class="fecha">Fecha para el sol <input id="fecha" type="date"></label>
 </section>
-
-<style id="tema">
-/* Estilo "Vivac Estrellado": azul noche, índigo, ámbar del saco y crema lunar */
-html,body{background:var(--noche);font-family:Inter,system-ui,sans-serif}
-#barra{background:var(--noche);color:var(--crema);border-bottom:1px solid var(--linea)}
-#barra h1{display:flex;align-items:center;gap:10px;font:800 19px Montserrat,system-ui,sans-serif;letter-spacing:.01em;color:var(--crema)}
-#barra h1 img{width:32px;height:32px;border-radius:8px;flex:none}
-.modos{background:var(--indigo)}.modos button{color:#cfcbe8}.modos button[aria-pressed=true]{background:var(--ambar);color:var(--noche)}
-#acciones button{background:var(--noche);color:var(--crema);border:1px solid var(--linea);box-shadow:0 2px 10px #0006}
-#btn-preparar{background:var(--ambar)!important;color:var(--noche)!important;border-color:var(--ambar)!important}
-.panel{background:var(--noche);color:var(--crema);border-top:1px solid var(--linea)}
-.panel h2{font-family:Montserrat,system-ui,sans-serif;font-weight:700}
-.panel .cerrar{background:var(--tile);color:var(--crema)}
-.datos div{background:var(--tile)}.datos b{color:var(--crema)}
-.desglose span{background:var(--linea)}.desglose span i{background:var(--ambar)}
-.primario{background:var(--ambar);color:var(--noche)}.secundario{background:var(--tile);color:var(--crema)}
-.enlace,.fuentes a{color:var(--ambar)}
-.lista button{color:var(--crema);border-bottom-color:var(--linea)}.lista em{color:#ffb08f}
-.veredicto{color:var(--gris)}
-.zona-ir{background:var(--tile);color:var(--crema);border-color:var(--linea)!important}.zona-borrar{background:#4a2230;color:#ffd5d0}
-#buscar{background:var(--noche);color:var(--crema);border:1px solid var(--linea)}#buscar-pill{color:var(--crema)}#buscar .fila b{color:var(--ambar)}
-input[type=range]{accent-color:var(--ambar)}
-.chips button{background:transparent;border-color:#3a5878;color:var(--crema)}
-.chips button[aria-pressed=true]{background:var(--ambar);border-color:var(--ambar);color:var(--noche)}
-#leyenda{background:#102336f0;color:var(--crema)}#leyenda i.pasillo{background:#8f8ad0;opacity:.45}
-#progreso,#aviso{background:var(--indigo);color:var(--crema)}#progreso-barra{background:var(--ambar)}
-#sin-sitios{background:var(--ambar);color:var(--noche)}
-#vacio{background:#102336f0;color:var(--crema)}#vacio b{color:var(--ambar)}
-#offline{background:var(--noche);color:var(--crema)}
-.fecha input{background:var(--tile);color:var(--crema);border-color:var(--linea);color-scheme:dark}
-button:focus-visible,a:focus-visible,input:focus-visible{outline-color:var(--crema)}
-</style>
 
 <script src="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
 <script type="module" src="app.js"></script>

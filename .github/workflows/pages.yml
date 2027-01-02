@@ -1,0 +1,33 @@
+# Publica la app y los datos precalculados en GitHub Pages.
+name: Publicar app
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency: pages
+env:
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  publicar:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.despliegue.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Montar web
+        run: |
+          mkdir -p _site/data
+          cp index.html app.js core.js sitios.js rules.json sw.js manifest.webmanifest icon-192.png icon-512.png logo-64.png _site/
+          if gh release download datos -p datos.tar.gz -D /tmp; then
+            mkdir -p /tmp/d && tar xzf /tmp/datos.tar.gz -C /tmp/d && cp -r /tmp/d/publico/. _site/data/
+          fi
+          du -sh _site _site/data
+      - uses: actions/upload-pages-artifact@v3
+      - id: despliegue
+        uses: actions/deploy-pages@v4

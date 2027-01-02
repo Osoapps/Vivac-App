@@ -28,6 +28,7 @@ const TOPE_NORTE = { bayern: 47.8, oberoesterreich: 47.98, tirol: 90, salzburg: 
 const DISTANCIAS = [50, 100, 150, 200, 300];
 const MODALIDADES = ['vivac', 'tienda'];
 const CELDA_M = 250, PEND_MAX = 15;
+const ALT_MIN = 800;                              // no se buscan sitios por debajo de esta altitud
 const REG = ['otra', 'frontera', ...Object.keys(rules.regiones)];
 const CATS = Object.keys(C.CATEGORIAS);
 const DEM = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png';
@@ -246,7 +247,7 @@ export async function procesarTesela(id, regiones) {
   const sitios = {};
   for (const modalidad of MODALIDADES) {
     const ok = S.evaluarCandidatos(cands, { ...ctx, modalidad })
-      .filter((p) => { const c = celdaEn(p.lon, p.lat); return c && p.lat <= (TOPE_NORTE[c.region] ?? 90); });
+      .filter((p) => { const c = celdaEn(p.lon, p.lat); return c && p.e >= ALT_MIN && p.lat <= (TOPE_NORTE[c.region] ?? 90); });
     sitios[modalidad] = {};
     for (const D of DISTANCIAS) {
       sitios[modalidad][D] = S.agruparSitios(ok, D, { agua, refugios: capas.huts, pendMax: PEND_MAX, max: 1e6 }).map((x) => {
@@ -329,34 +330,44 @@ export async function unir(regiones) {
     if (!t) continue;
     teselas.push(t.id);
     refugios.push(...t.refugios);
-    for (const m of MODALIDADES) for (const D of DISTANCIAS) capas[m][D].push(...(t.sitios[m]?.[D] || []));
+    for (const m of MODALIDADES) for (const D of DISTANCIAS) capas[m][D].push(...(t.sitios[m]?.[D] || []).filter((x) => x.e >= ALT_MIN));
   }
-  // Tabla única de sitios; cada modalidad y distancia es una lista de índices.
-  const tabla = [], clave = new Map(), nombres = [], refIdx = new Map();
-  const listaRef = [];
-  const vistosRef = new Set();
+  // Refugios únicos; cada sitio apunta al suyo por índice.
+  const listaRef = [], vistosRef = new Set(), porNombre = new Map();
   for (const h of refugios) {
     const k = `${h.name}|${h.lon.toFixed(3)}|${h.lat.toFixed(3)}`;
     if (vistosRef.has(k)) continue;
-    vistosRef.add(k); refIdx.set(h.name + '|' + Math.round(h.lon * 100), listaRef.length);
+    vistosRef.add(k);
+    if (!porNombre.has(h.name)) porNombre.set(h.name, []);
+    porNombre.get(h.name).push(listaRef.length);
     listaRef.push([h.lon, h.lat, h.name, h.type, h.ele ? Math.round(parseFloat(h.ele)) || null : null]);
   }
+  const refugioIdx = (x) => {
+    if (!x.refugio) return -1;
+    let best = -1, bd = Infinity;
+    for (const i of porNombre.get(x.refugio.name) || []) { const d = C.haversine(x.lat, x.lon, listaRef[i][1], listaRef[i][0]); if (d < bd) { bd = d; best = i; } }
+    return best;
+  };
+  // Tabla única de sitios. La última columna es una máscara: bit i = vivac a DISTANCIAS[i], bit 5+i = tienda.
+  const tabla = [], clave = new Map(), nombres = [];
   const nombreIdx = (n) => { if (n == null) return -1; let i = nombres.indexOf(n); if (i < 0) { i = nombres.length; nombres.push(n); } return i; };
-  const salida = {};
-  for (const m of MODALIDADES) {
-    salida[m] = {};
-    for (const D of DISTANCIAS) {
-      salida[m][D] = suprimir(capas[m][D]).map((x) => {
+  const recuento = {};
+  MODALIDADES.forEach((m, im) => {
+    recuento[m] = {};
+    DISTANCIAS.forEach((D, id) => {
+      const elegidos = suprimir(capas[m][D]);
+      recuento[m][D] = elegidos.length;
+      for (const x of elegidos) {
         const k = `${x.lon},${x.lat}`;
         if (!clave.has(k)) {
           clave.set(k, tabla.length);
           tabla.push([Math.round(x.lon * 1e5), Math.round(x.lat * 1e5), x.e, x.s, x.d, x.area, x.agua ?? -1,
-            x.refugio ? x.refugio.d : -1, x.refugio ? x.refugio.name : '', x.reg, x.cats, nombreIdx(x.nombre)]);
+            x.refugio ? x.refugio.d : -1, refugioIdx(x), x.reg, x.cats, nombreIdx(x.nombre), -1, 0]);
         }
-        return clave.get(k);
-      });
-    }
-  }
+        tabla[clave.get(k)][13] |= 1 << (im * DISTANCIAS.length + id);
+      }
+    });
+  });
   // Zonas: cada sitio va a la zona de montaña pequeña que lo contiene o cuyo centro está a menos de 10 km;
   // si no hay ninguna, a los alrededores del pueblo más cercano.
   const L = await lugares().catch(async (err) => { log('Sin lugares nuevos:', err.message); return (await leerJson(path.join(CRUDO, 'lugares.json'))) || { sierras: [], picos: [], pueblos: [] }; });
@@ -384,13 +395,13 @@ export async function unir(regiones) {
   });
   const listaZonas = [...zonas.values()].filter((z) => z.k >= 3).sort((a, b) => a.n.localeCompare(b.n, 'de'));
   const zIdx = new Map(listaZonas.map((z, i) => [z.n, i]));
-  tabla.forEach((f, i) => f.push(zIdx.has(zonaDe[i]) ? zIdx.get(zonaDe[i]) : -1));
+  tabla.forEach((f, i) => { f[12] = zIdx.has(zonaDe[i]) ? zIdx.get(zonaDe[i]) : -1; });
 
   const fecha = new Date().toISOString();
   await escribirJson(path.join(PUBLICO, 'sitios.json'), {
-    v: 1, fecha, REG, CATS, nombres, teselas: teselas.sort(), tam: TAM,
-    campos: ['lon5', 'lat5', 'e', 's', 'd', 'area', 'agua', 'refugioD', 'refugio', 'reg', 'cats', 'nombre', 'zona'],
-    sitios: tabla, capas: salida,
+    v: 2, fecha, REG, CATS, nombres, teselas: teselas.sort(), tam: TAM, distancias: DISTANCIAS, modalidades: MODALIDADES,
+    campos: ['lon5', 'lat5', 'e', 's', 'd', 'area', 'agua', 'refugioD', 'refugio', 'reg', 'cats', 'nombre', 'zona', 'capas'],
+    sitios: tabla,
     zonas: listaZonas.map((z) => ({ n: z.n, bb: z.bb.map(r5) })),
     refugios: listaRef,
   });
@@ -400,7 +411,7 @@ export async function unir(regiones) {
   });
   log(`Unidas ${teselas.length} teselas: ${tabla.length} sitios distintos, ${listaZonas.length} zonas (${L.sierras.length} sierras en OSM), ${listaRef.length} refugios`);
   log('Zonas:', listaZonas.map((z) => `${z.n} (${z.k})`).join(', '));
-  for (const m of MODALIDADES) log(`  ${m}: ${DISTANCIAS.map((D) => `${D} m → ${salida[m][D].length}`).join(' · ')}`);
+  for (const m of MODALIDADES) log(`  ${m}: ${DISTANCIAS.map((D) => `${D} m → ${recuento[m][D]}`).join(' · ')}`);
 }
 
 // ---------- Principal ----------

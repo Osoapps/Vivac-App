@@ -1,300 +1,175 @@
+// Vivac Alpps: sitios de vivac precalculados para los Alpes bávaros, Tirol, Salzburgo y Alta Austria.
 import * as C from './core.js';
 import * as S from './sitios.js';
 
-const CELDA_M = 250;            // tamaño de celda
-const MAX_KM2 = 600;            // zona máxima por preparación
-const OVERPASS = [
-  'https://overpass-api.de/api/interpreter',
-  'https://overpass.private.coffee/api/interpreter',
-  'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
-];
-const VERSION = 'v11 · 31/12/2026';
-const PEND_MAX = 15;            // pendiente máxima para dormir (°)
+const VERSION = 'v12 · 02/01/2027';
+const DATOS = 'data/';
 const CONTOUR = 'https://cdn.jsdelivr.net/npm/maplibre-contour@0.2.0/+esm';
 const DEM = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png';
 const ESTILO = 'https://tiles.openfreemap.org/styles/liberty';
+const COBERTURA = [9.9, 46.75, 14.9, 47.98];
+const ESTADOS_OK = ['permitido', 'condiciones', 'permiso'];
+const FILTRO_INICIAL = { nota: 5, dist: 150, agua: 0, refugio: 0, alt: 0 };
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-
-let rules, map, zonas = [], modalidad = localGet('modalidad') || 'vivac', sel = null;
-let distancia = 150, filtros = new Set(), sitios = [], sitioSel = null, posicion = null, eligiendoSalida = null, rutaActual = null;
-const cacheZona = new Map();
-
 function localGet(k) { try { return localStorage.getItem(k); } catch { return null; } }
 function localSet(k, v) { try { localStorage.setItem(k, v); } catch { /* sin almacenamiento */ } }
+const leerJSON = (k, def) => { try { return JSON.parse(localGet(k)) ?? def; } catch { return def; } };
 
-// ---------- IndexedDB ----------
-function db() {
-  return new Promise((res, rej) => {
-    const r = indexedDB.open('vivac', 1);
-    r.onupgradeneeded = () => r.result.createObjectStore('zonas', { keyPath: 'id' });
-    r.onsuccess = () => res(r.result);
-    r.onerror = () => rej(r.error);
-  });
-}
-async function dbTx(mode, fn) {
-  const d = await db();
-  return new Promise((res, rej) => {
-    const tx = d.transaction('zonas', mode);
-    const out = fn(tx.objectStore('zonas'));
-    tx.oncomplete = () => res(out?.result);
-    tx.onerror = () => rej(tx.error);
-  });
-}
-const dbAll = () => dbTx('readonly', (s) => s.getAll());
-const dbPut = (z) => dbTx('readwrite', (s) => s.put(z));
-const dbDel = (id) => dbTx('readwrite', (s) => s.delete(id));
+let rules, map, datos = null, lugares = null, indice = null;
+let modalidad = localGet('modalidad') || 'vivac';
+let filtro = { ...FILTRO_INICIAL, ...leerJSON('filtro', {}) };
+let sitios = [], sitioSel = null, sel = null, rutaActual = null, eligiendoSalida = null, posicion = null, zonaSel = null;
+let descargadas = leerJSON('descargadas', {});
+const cacheSitios = { vivac: new Map(), tienda: new Map() };
+const teselas = new Map();         // id -> tesela cargada (rejilla legal, senderos)
+const pedidas = new Map();         // id -> promesa en curso
+let activas = [];                  // teselas dibujadas ahora
 
-// ---------- Estado de progreso ----------
-function progreso(texto, frac) {
-  const p = $('progreso');
-  p.hidden = !texto;
-  $('progreso-texto').textContent = texto || '';
-  $('progreso-barra').style.width = `${Math.round((frac ?? 0) * 100)}%`;
-}
+// ---------- Utilidades ----------
 function aviso(texto, ms = 6000) {
   const a = $('aviso');
-  a.textContent = texto; a.hidden = false;
-  a.onclick = () => { a.hidden = true; };
-  clearTimeout(aviso.t); aviso.t = setTimeout(() => { a.hidden = true; }, ms);
+  a.textContent = texto; a.hidden = !texto;
+  clearTimeout(aviso.t); if (texto) aviso.t = setTimeout(() => { a.hidden = true; }, ms);
 }
-const pausa = () => new Promise((r) => setTimeout(r, 0));
+const fmtM = (m) => `${Math.round(m).toLocaleString('es')} m`;
+const fmtKm = (m) => `${(m / 1000).toLocaleString('es', { maximumFractionDigits: 1 })} km`;
+const fmtDist = (m) => (m < 1000 ? fmtM(m) : fmtKm(m));
+const fmtHoras = (h) => { const m = Math.round(h * 60); return `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} min`; };
+const nSitios = (n) => `${n.toLocaleString('es')} sitio${n === 1 ? '' : 's'}`;
+const hora = (d) => d ? d.toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit' }) : '—';
+const norm = (s) => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/ß/g, 'ss').toLowerCase();
+// Color según la nota: verde 8–10, amarillo 5–7, rojo menos de 5.
+const NOTA_VERDE = '#2e9e4f', NOTA_AMARILLO = '#e8a317', NOTA_ROJO = '#c8312b';
+const colorNota = (n) => (n >= 8 ? NOTA_VERDE : n >= 5 ? NOTA_AMARILLO : NOTA_ROJO);
+const textoNota = (n) => (n >= 8 || n < 5 ? '#fff' : '#1d1500');
+const COLOR_PASO = (campo) => ['step', ['get', campo], NOTA_ROJO, 5, NOTA_AMARILLO, 8, NOTA_VERDE];
+const enBbox = (x, b) => x.lon >= b[0] && x.lon <= b[2] && x.lat >= b[1] && x.lat <= b[3];
+const bboxVista = () => { const b = map.getBounds(); return [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()]; };
+const cerrarPaneles = (salvo) => { for (const id of ['filtros', 'zonas', 'zona', 'sitio', 'panel-ruta', 'ficha']) if (id !== salvo) $(id).hidden = true; };
 
-// ---------- Red ----------
-// Prueba varios servidores de Overpass, con esperas crecientes si están saturados.
-async function overpass(q, etiqueta, onIntento) {
-  let ultimo = '';
-  const esperas = [0, 5000, 15000];
-  for (let ronda = 0; ronda < esperas.length; ronda++) {
-    if (esperas[ronda]) {
-      onIntento?.(`${ultimo}. Reintento en ${esperas[ronda] / 1000} s`);
-      await new Promise((r) => setTimeout(r, esperas[ronda]));
-    }
-    for (const url of OVERPASS) {
-      const ctl = new AbortController();
-      const to = setTimeout(() => ctl.abort(), 120000);
-      try {
-        const r = await fetch(url, {
-          method: 'POST', body: 'data=' + encodeURIComponent(q), signal: ctl.signal,
-          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        });
-        if (r.ok) {
-          const j = await r.json();
-          if (j.remark && /runtime error|timed out|out of memory/i.test(j.remark)) ultimo = `${new URL(url).hostname}: ${j.remark}`;
-          else return j.elements || [];
-        } else ultimo = `${new URL(url).hostname} respondió ${r.status}`;
-      } catch (e) {
-        ultimo = `${new URL(url).hostname}: ${e.name === 'AbortError' ? 'tardó demasiado' : 'sin respuesta'}`;
-      } finally { clearTimeout(to); }
-      onIntento?.(ultimo);
-    }
+// ---------- Datos precalculados ----------
+function sitioDe(i) {
+  const cache = cacheSitios[modalidad];
+  if (cache.has(i)) return cache.get(i);
+  const [x5, y5, e, s, d, area, agua, refD, refN, reg, cats, nom, zona] = datos.sitios[i];
+  const region = datos.REG[reg], catsL = datos.CATS.filter((_, c) => cats & (1 << c));
+  const v = C.evaluate({ region, cats: catsL, forest: false, elev: e }, modalidad, rules);
+  let x = null;
+  if (ESTADOS_OK.includes(v.estado)) {
+    const aguaM = agua >= 0 ? agua : null;
+    const { nota, partes } = S.notaSitio({ s, area, agua: aguaM, estado: v.estado });
+    const name = typeof refN === 'number' ? datos.refugios[refN]?.[2] : refN;
+    x = { i, lon: x5 / 1e5, lat: y5 / 1e5, e, s, d, area, agua: aguaM, refugio: refD >= 0 && name ? { name, d: refD } : null,
+      region, cats: catsL, nombre: nom >= 0 ? datos.nombres[nom] : null, zona, estado: v.estado, regla: v.id, nota, partes };
   }
-  throw new Error(`No se pudieron descargar ${etiqueta} (${ultimo}). Overpass está saturado: prueba en unos minutos o con una zona más pequeña. [${VERSION}]`);
+  cache.set(i, x);
+  return x;
 }
 
-// País/región con Nominatim (máx. 1 consulta por segundo, según su política de uso).
-async function regionesNominatim(puntos, onP) {
-  const res = [];
-  for (const [i, p] of puntos.entries()) {
-    if (i) await new Promise((r) => setTimeout(r, 1100));
-    const r = await fetch(C.nominatimReverseUrl(p.lat, p.lon));
-    if (!r.ok) throw new Error(`Nominatim respondió ${r.status}`);
-    const j = await r.json();
-    res.push({ ...p, region: C.regionIdFromName(j.address?.state, rules) });
-    onP?.(i + 1, puntos.length);
+function aplicarFiltros() {
+  if (!datos) return;
+  let lista;
+  if (datos.capas) lista = datos.capas[modalidad]?.[filtro.dist] || [];   // formato antiguo (v1)
+  else {
+    // v2: cada sitio lleva una máscara con las distancias y modalidades en que aparece.
+    const bit = 1 << (datos.modalidades.indexOf(modalidad) * datos.distancias.length + datos.distancias.indexOf(filtro.dist));
+    lista = [];
+    for (let i = 0; i < datos.sitios.length; i++) if (datos.sitios[i][13] & bit) lista.push(i);
   }
-  return res;
+  sitios = lista.map(sitioDe).filter((x) => x && x.nota >= filtro.nota
+    && (!filtro.agua || (x.agua != null && x.agua <= filtro.agua))
+    && (!filtro.refugio || (x.refugio && x.refugio.d <= filtro.refugio))
+    && x.e >= filtro.alt)
+    .sort((a, b) => b.nota - a.nota || a.s - b.s || a.d - b.d);
+  sitios.forEach((x, k) => { x.n = k + 1; });
+  map?.getSource('sitios')?.setData({ type: 'FeatureCollection', features: sitios.map((x) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [x.lon, x.lat] }, properties: { n: x.n, nota: x.nota } })) });
+  const extra = [filtro.agua && `agua ≤ ${filtro.agua} m`, filtro.refugio && `refugio ≤ ${fmtDist(filtro.refugio)}`, filtro.alt && `desde ${filtro.alt.toLocaleString('es')} m`].filter(Boolean);
+  $('filtros-resumen').textContent = `${nSitios(sitios.length)} · ${filtro.nota ? `nota ${filtro.nota}+` : 'todas las notas'} · ≤ ${filtro.dist} m del sendero${extra.length ? ` · +${extra.length}` : ''}`;
+  $('filtros-ver').textContent = `Ver ${nSitios(sitios.length)}`;
+  for (const g of document.querySelectorAll('.seg[data-filtro]')) for (const b of g.children) b.setAttribute('aria-pressed', String(Number(b.dataset.v) === filtro[g.dataset.filtro]));
+  if (sitioSel) cerrarSitio();
+  if (!$('zonas').hidden) listarZonas();
+  if (!$('zona').hidden && zonaSel != null) abrirZona(zonaSel, false);
+  avisoVista();
 }
 
-async function buscarRegiones(puntos, onP, reintento) {
-  try { return await regionesNominatim(puntos, onP); }
-  catch { return C.parseRegionResponse(await overpass(C.overpassRegionQuery(puntos), 'la región', reintento), puntos, rules); }
+function cambiarFiltro(clave, v) {
+  filtro[clave] = v; localSet('filtro', JSON.stringify(filtro));
+  aplicarFiltros();
 }
 
-async function cargarRelieve(bbox, onTile) {
-  const z = 12, tiles = C.tilesForBbox(bbox, z), datos = new Map();
-  let hechas = 0;
-  for (const [tz, x, y] of tiles) {
-    try {
-      const r = await fetch(DEM.replace('{z}', tz).replace('{x}', x).replace('{y}', y));
-      if (r.ok) {
-        const bmp = await createImageBitmap(await r.blob());
-        const cv = document.createElement('canvas'); cv.width = cv.height = 256;
-        const cx = cv.getContext('2d', { willReadFrequently: true });
-        cx.drawImage(bmp, 0, 0);
-        datos.set(`${x}/${y}`, cx.getImageData(0, 0, 256, 256).data);
-      }
-    } catch { /* tesela sin datos */ }
-    onTile(++hechas, tiles.length);
-  }
-  return (lon, lat) => {
-    const [px, py] = C.lonLatToPixel(lon, lat, z);
-    const d = datos.get(`${Math.floor(px / 256)}/${Math.floor(py / 256)}`);
-    if (!d) return NaN;
-    const i = ((Math.floor(py) % 256) * 256 + (Math.floor(px) % 256)) * 4;
-    return C.terrarium(d[i], d[i + 1], d[i + 2]);
-  };
-}
-
-// Descarga teselas del mapa base de la zona para usarlas sin conexión (las guarda el service worker).
-async function precargarMapaBase(bbox) {
-  const src = map.getSource('openmaptiles');
-  const plantilla = src?.tiles?.[0];
-  const urls = [];
-  if (plantilla) for (let z = 8; z <= 14; z++) for (const [, x, y] of C.tilesForBbox(bbox, z)) urls.push(plantilla.replace('{z}', z).replace('{x}', x).replace('{y}', y));
-  for (let z = 8; z <= 11; z++) for (const [, x, y] of C.tilesForBbox(bbox, z)) urls.push(DEM.replace('{z}', z).replace('{x}', x).replace('{y}', y));
-  let n = 0;
-  for (let i = 0; i < urls.length; i += 6) {
-    await Promise.all(urls.slice(i, i + 6).map((u) => fetch(u).catch(() => null)));
-    n = Math.min(urls.length, i + 6);
-    progreso(`Guardando mapa base para usarlo sin cobertura… ${n}/${urls.length}`, 0.9 + 0.1 * (n / urls.length));
-  }
-}
-
-// ---------- Preparar zona ----------
-async function prepararZona() {
-  const b = map.getBounds();
-  const bbox = [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()];
-  const anchoKm = C.haversine(bbox[1], bbox[0], bbox[1], bbox[2]) / 1000;
-  const altoKm = C.haversine(bbox[1], bbox[0], bbox[3], bbox[0]) / 1000;
-  if (anchoKm * altoKm > MAX_KM2) { aviso(`La vista abarca ${Math.round(anchoKm * altoKm)} km². Acerca el mapa por debajo de ${MAX_KM2} km² y vuelve a intentarlo.`); return; }
-  if (!navigator.onLine) { aviso('Hace falta conexión para preparar una zona.'); return; }
-  $('btn-preparar').disabled = true;
-  try {
-    // 1. Región administrativa por puntos de muestra
-    progreso('Identificando país y región…', 0.02);
-    const reintento = (m) => progreso(`Servidor ocupado (${m})…`, 0.05);
-    // Primero 5 puntos (esquinas y centro); solo si no coinciden, una malla de hasta 6×6.
-    const [w, s, e, n] = bbox, mx = (e - w) * 0.1, my = (n - s) * 0.1;
-    let puntos = [[w + mx, s + my], [e - mx, s + my], [w + mx, n - my], [e - mx, n - my], [(w + e) / 2, (s + n) / 2]].map(([lon, lat]) => ({ lon, lat }));
-    let muestras = await buscarRegiones(puntos, (k, t) => progreso(`Identificando país y región ${k}/${t}…`, 0.02 + 0.03 * k / t), reintento);
-    let pasoM = Math.hypot(anchoKm, altoKm) * 1000;
-    if (new Set(muestras.map((m) => m.region)).size > 1) {
-      progreso('La zona cruza una frontera: afinando…', 0.05);
-      const g0 = C.makeGrid(bbox, Math.max(1500, Math.max(anchoKm, altoKm) * 1000 / 4));
-      pasoM = Math.max(g0.dLat * 111320, g0.dLon * 111320 * Math.cos(((s + n) / 2) * Math.PI / 180));
-      puntos = [];
-      for (let j = 0; j < g0.rows; j++) for (let i = 0; i < g0.cols; i++) { const [lon, lat] = C.cellCenter(g0, i, j); puntos.push({ lon, lat }); }
-      muestras = await buscarRegiones(puntos, (k, t) => progreso(`La zona cruza una frontera: afinando ${k}/${t}…`, 0.05 + 0.05 * k / t), reintento);
+// ---------- Teselas (rejilla legal y senderos), bajo demanda ----------
+const idTesela = (lon, lat) => `${Math.floor(lon / datos.tam)}_${Math.floor(lat / datos.tam)}`;
+function teselasEn(b) {
+  const T = datos.tam, ids = [];
+  for (let ix = Math.floor(b[0] / T); ix <= Math.floor(b[2] / T); ix++)
+    for (let iy = Math.floor(b[1] / T); iy <= Math.floor(b[3] / T); iy++) {
+      const id = `${ix}_${iy}`;
+      if (datos.teselas.includes(id)) ids.push(id);
     }
-
-    // 2. Espacios protegidos, bosque, glaciares, agua y refugios
-    const elementos = [];
-    for (const [i, [parte, nombre]] of Object.entries(C.PARTES).entries()) {
-      const f = 0.1 + 0.1 * i;
-      progreso(`Descargando ${nombre} de OpenStreetMap (${i + 1}/3)…`, f);
-      elementos.push(...await overpass(C.overpassFeaturesQuery(bbox, parte), nombre, (m) => progreso(`${nombre}: servidor ocupado (${m})…`, f)));
-    }
-    let caminos = [], notaCaminos = '';
-    try {
-      progreso('Descargando senderos y su dificultad (4/4)…', 0.38);
-      caminos = C.caminosDe(await overpass(C.overpassCaminosQuery(bbox), 'los senderos', (m) => progreso(`senderos: servidor ocupado (${m})…`, 0.38)));
-    } catch { notaCaminos = ' No se pudo descargar la dificultad de los senderos; se ven los del mapa base.'; }
-    const vistos = new Set();
-    const capas = C.buildFeatures(elementos.filter((el) => { const k = `${el.type}/${el.id}`; if (vistos.has(k)) return false; vistos.add(k); return true; }));
-
-    // 3. Relieve
-    const altura = await cargarRelieve(bbox, (k, n) => progreso(`Relieve ${k}/${n}`, 0.4 + 0.2 * (k / n)));
-
-    // 4. Rejilla
-    const g = C.makeGrid(bbox, CELDA_M), N = g.cols * g.rows;
-    const bosque = new Uint8Array(N), glaciar = new Uint8Array(N), agua = new Uint8Array(N), prot = new Array(N);
-    C.rasterize(g, capas.forest, (k) => { bosque[k] = 1; });
-    C.rasterize(g, capas.glacier, (k) => { glaciar[k] = 1; });
-    C.rasterize(g, capas.water, (k) => { agua[k] = 1; });
-    C.rasterize(g, capas.protected, (k, sh) => { (prot[k] ||= []).push(sh); });
-    const celdas = new Array(N);
+  return ids;
+}
+function cargarTesela(id) {
+  if (teselas.has(id)) return Promise.resolve(teselas.get(id));
+  if (pedidas.has(id)) return pedidas.get(id);
+  const p = fetch(`${DATOS}t/${id}.json`).then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); }).then((t) => {
+    const N = t.reg.length, celdas = new Array(N);
     for (let k = 0; k < N; k++) {
-      const i = k % g.cols, j = Math.floor(k / g.cols), [lon, lat] = C.cellCenter(g, i, j);
-      const e = altura(lon, lat), s = C.slopeDeg(altura, lon, lat);
-      const ps = prot[k] || [];
       celdas[k] = {
-        r: C.regionFor(lon, lat, muestras, pasoM),
-        c: [...new Set(ps.map((p) => p.cat))],
-        n: [...new Set(ps.map((p) => p.name))].slice(0, 4),
-        e: Number.isFinite(e) ? Math.round(e) : null,
-        s: Number.isFinite(s) ? Math.round(s) : null,
-        f: bosque[k], g: glaciar[k], w: agua[k],
+        r: t.REG[t.reg[k]], c: t.CATS.filter((_, c) => t.cats[k] & (1 << c)), n: t.nm[k] >= 0 ? [t.nombres[t.nm[k]]] : [],
+        e: t.e[k] === -32768 ? null : t.e[k], s: t.s[k] < 0 ? null : t.s[k], f: t.fl[k] & 1, g: (t.fl[k] >> 1) & 1, w: (t.fl[k] >> 2) & 1,
       };
-      if (k % 2000 === 0) { progreso(`Calculando celdas ${k.toLocaleString('es')}/${N.toLocaleString('es')}`, 0.6 + 0.3 * (k / N)); await pausa(); }
     }
-
-    // 5. Guardar
-    const regiones = [...new Set(muestras.map((m) => rules.regiones[m.region]?.nombre || 'otra región'))];
-    const fecha = new Date();
-    const zona = {
-      id: `z${fecha.getTime()}`,
-      nombre: `${regiones.join(' / ')} · ${fecha.toLocaleDateString('es')}`,
-      v: 2, creada: fecha.toISOString(), bbox, grid: g, celdas, refugios: capas.huts, caminos,
-      formas: { bosque: capas.forest.map(S.compactar), glaciar: capas.glacier.map(S.compactar), lagos: capas.water.map(S.compactar) },
-      agua: capas.agua.map(([x, y]) => [Math.round(x * 1e5) / 1e5, Math.round(y * 1e5) / 1e5]),
-      resumen: { protegidos: capas.protected.length, bosques: capas.forest.length, refugios: capas.huts.length },
-    };
-    await dbPut(zona);
-    zonas.push(zona);
-    pintar();
-    await calcularSitios();
-    await precargarMapaBase(bbox);
-    progreso('');
-    aviso(`Zona guardada: ${nSitios(sitios.filter((x) => x.zid === zona.id).length)} de vivac, ${capas.huts.length} refugios, ${caminos.length.toLocaleString('es')} tramos de sendero. Ya funciona sin conexión.${notaCaminos}`);
-  } catch (err) {
-    progreso('');
-    aviso(err.name === 'AbortError' ? 'La descarga tardó demasiado. Prueba con una zona más pequeña.' : (err.message || 'No se pudo preparar la zona.'));
-    console.error(err);
-  } finally { $('btn-preparar').disabled = false; }
-}
-
-// ---------- Pintar ----------
-function celdaDe(zid, k) {
-  const z = zonas.find((x) => x.id === zid);
-  return z && { zona: z, celda: z.celdas[k], k };
+    const z = { id, fecha: t.fecha, bbox: t.b, grid: t.g, celdas, caminos: t.caminos };
+    teselas.set(id, z);
+    if (teselas.size > 16) for (const k of teselas.keys()) { if (!activas.includes(k) && teselas.size > 16) teselas.delete(k); }
+    return z;
+  }).finally(() => pedidas.delete(id));
+  pedidas.set(id, p);
+  return p;
 }
 function adaptar(c) { return { region: c.r, cats: c.c, forest: !!c.f, elev: c.e, slope: c.s, glacier: !!c.g, water: !!c.w }; }
 
+async function actualizarTeselas() {
+  if (!datos || !map) return;
+  if (map.getZoom() < 10.5) { if (activas.length) { activas = []; pintar(); } avisoVista(); return; }
+  const ids = teselasEn(bboxVista()).slice(0, 9);
+  await Promise.allSettled(ids.map(cargarTesela));
+  const nuevas = ids.filter((id) => teselas.has(id));
+  if (nuevas.join() !== activas.join()) { activas = nuevas; pintar(); }
+  avisoVista();
+}
+
 function pintar() {
-  const feats = [];
-  for (const z of zonas) {
-    const g = z.grid;
+  const todas = localGet('verCeldas') === '1', feats = [];
+  for (const id of activas) {
+    const z = teselas.get(id), g = z.grid;
     z.celdas.forEach((c, k) => {
-      const cell = adaptar(c);
-      const v = C.evaluate(cell, modalidad, rules);
-      feats.push({
-        type: 'Feature',
-        geometry: { type: 'Polygon', coordinates: C.cellPolygon(g, k % g.cols, Math.floor(k / g.cols)) },
-        properties: { zid: z.id, k, e: v.estado, a: C.terreno(cell).apto ? 1 : 0 },
-      });
+      const cell = adaptar(c), v = C.evaluate(cell, modalidad, rules);
+      if (!todas && v.estado !== 'prohibido' && v.estado !== 'sin_datos') return;
+      feats.push({ type: 'Feature', geometry: { type: 'Polygon', coordinates: C.cellPolygon(g, k % g.cols, Math.floor(k / g.cols)) }, properties: { zid: id, k, e: v.estado, a: C.terreno(cell).apto ? 1 : 0 } });
     });
   }
   map.getSource('celdas')?.setData({ type: 'FeatureCollection', features: feats });
-  map.getSource('refugios')?.setData({
-    type: 'FeatureCollection',
-    features: zonas.flatMap((z) => z.refugios.map((h) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [h.lon, h.lat] }, properties: { name: h.name, type: h.type } }))),
-  });
   map.getSource('caminos')?.setData({
     type: 'FeatureCollection',
-    features: zonas.flatMap((z) => (z.caminos || []).map((c) => ({ type: 'Feature', geometry: { type: 'LineString', coordinates: c.c }, properties: { g: c.g, n: c.n } }))),
+    features: activas.flatMap((id) => teselas.get(id).caminos.map((c) => ({ type: 'Feature', geometry: { type: 'LineString', coordinates: c.c }, properties: { g: c.g, n: c.n } }))),
   });
-  $('vacio').hidden = zonas.length > 0;
 }
 
-// ---------- Ficha ----------
-const hora = (d) => d ? d.toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit' }) : '—';
-
-function abrirFicha(zid, k, lngLat) {
-  const x = celdaDe(zid, k);
-  if (!x) return;
-  sel = { zid, k, lngLat };
-  map.setFilter('celda-sel', ['all', ['==', ['get', 'zid'], zid], ['==', ['get', 'k'], k]]);
-  const cell = adaptar(x.celda), v = C.evaluate(cell, modalidad, rules), ter = C.terreno(cell);
-  const reg = rules.regiones[cell.region];
+// ---------- Ficha legal ----------
+function refugiosCerca(lat, lon, n = 3) {
+  return (datos?.refugios || []).map(([x, y, name, type]) => ({ name, type, d: C.haversine(lat, lon, y, x) }))
+    .sort((a, b) => a.d - b.d).slice(0, n).filter((h) => h.d < 8000);
+}
+function fichaHTML(cell, nombres, lngLat, fechaDatos) {
+  const v = C.evaluate(cell, modalidad, rules), ter = C.terreno(cell), reg = rules.regiones[cell.region];
   const fecha = $('fecha').value ? new Date(`${$('fecha').value}T12:00`) : new Date();
-  const sol = C.sunTimes(fecha, lngLat.lat, lngLat.lng);
-  const cerca = x.zona.refugios
-    .map((h) => ({ ...h, d: C.haversine(lngLat.lat, lngLat.lng, h.lat, h.lon) }))
-    .sort((a, b) => a.d - b.d).slice(0, 3);
-  const est = C.ESTADOS[v.estado];
-  $('ficha-cuerpo').innerHTML = `
+  const sol = C.sunTimes(fecha, lngLat.lat, lngLat.lng), cerca = refugiosCerca(lngLat.lat, lngLat.lng);
+  const est = C.ESTADOS[v.estado], catTxt = cell.cats.map((c) => C.CATEGORIAS[c]).join(', ');
+  return `
     <div class="veredicto" style="--c:${est.color}"><span>${esc(est.nombre)}</span> · ${esc(modalidad === 'vivac' ? 'Vivac' : 'Tienda')}</div>
     <h2>${esc(v.titulo)}</h2>
     ${v.condiciones?.length ? `<ul>${v.condiciones.map((c) => `<li>${esc(c)}</li>`).join('')}</ul>` : ''}
@@ -302,27 +177,410 @@ function abrirFicha(zid, k, lngLat) {
       <dt>Región</dt><dd>${esc(reg?.nombre || (cell.region === 'frontera' ? 'Zona fronteriza' : 'Sin normas cargadas'))}</dd>
       <dt>Altitud</dt><dd>${cell.elev != null ? `${cell.elev.toLocaleString('es')} m` : '—'}${reg ? ` · límite del bosque estimado ${reg.cota_bosque_m.toLocaleString('es')} m` : ''}</dd>
       <dt>Terreno</dt><dd>${esc(ter.motivo)}${cell.forest ? ' · bosque' : ''}${ter.apto ? '' : ' · no apto para dormir'}</dd>
-      <dt>Protección</dt><dd>${cell.cats.length ? esc(x.celda.n.join(', ') || cell.cats.map((c) => C.CATEGORIAS[c]).join(', ')) + ` (${esc(cell.cats.map((c) => C.CATEGORIAS[c]).join(', '))})` : 'Ningún espacio protegido en OSM'}</dd>
+      <dt>Protección</dt><dd>${cell.cats.length ? `${esc(nombres.filter(Boolean).join(', ') || catTxt)} (${esc(catTxt)})` : 'Ningún espacio protegido en OSM'}</dd>
       <dt>Sol</dt><dd>Ocaso ${hora(sol.sunset)} · orto ${hora(sol.sunrise)}</dd>
-      <dt>Cerca</dt><dd>${cerca.length ? cerca.map((h) => `${esc(h.name)} (${esc(h.type.toLowerCase())}, ${(h.d / 1000).toLocaleString('es', { maximumFractionDigits: 1 })} km)`).join('<br>') : 'Sin refugios en la zona guardada'}</dd>
+      <dt>Cerca</dt><dd>${cerca.length ? cerca.map((h) => `${esc(h.name)} (${esc(h.type.toLowerCase())}, ${fmtDist(h.d)})`).join('<br>') : 'Ningún refugio a menos de 8 km'}</dd>
     </dl>
     ${v.fuentes?.length ? `<p class="fuentes">Fuente: ${v.fuentes.map((f) => `<a href="${esc(f.url)}" target="_blank" rel="noopener">${esc(f.t)}</a>`).join(' · ')}</p>` : ''}
-    <p class="nota">${esc(rules.aviso_general)} Normas revisadas: ${esc(rules.version)}. Datos de zona: ${esc(new Date(x.zona.creada).toLocaleDateString('es'))}.</p>`;
-  $('ficha').hidden = false; if ($('motivo')) $('motivo').hidden = true;
+    <p class="nota">${esc(rules.aviso_general)} Normas revisadas: ${esc(rules.version)}. Datos de OpenStreetMap: ${esc(new Date(fechaDatos).toLocaleDateString('es'))}.</p>`;
 }
-function cerrarFicha() { $('ficha').hidden = true; sel = null; map.setFilter('celda-sel', ['==', ['get', 'k'], -1]); avisoVista(); }
+function abrirFicha(zid, k, lngLat) {
+  const z = teselas.get(zid);
+  if (!z) return;
+  sel = { zid, k, lngLat, cell: null };
+  map.setFilter('celda-sel', ['all', ['==', ['get', 'zid'], zid], ['==', ['get', 'k'], k]]);
+  $('ficha-cuerpo').innerHTML = fichaHTML(adaptar(z.celdas[k]), z.celdas[k].n, lngLat, z.fecha);
+  cerrarPaneles('ficha'); $('ficha').hidden = false; $('motivo').hidden = true;
+}
+function abrirFichaSitio(x) {
+  const cell = { region: x.region, cats: x.cats, forest: false, elev: x.e, slope: x.s, glacier: false, water: false };
+  sel = { cell, nombres: [x.nombre], lngLat: { lng: x.lon, lat: x.lat } };
+  $('ficha-cuerpo').innerHTML = fichaHTML(cell, [x.nombre], sel.lngLat, datos.fecha);
+  cerrarPaneles('ficha'); $('ficha').hidden = false; $('motivo').hidden = true;
+}
+function refrescarFicha() {
+  if (!sel || $('ficha').hidden) return;
+  if (sel.cell) $('ficha-cuerpo').innerHTML = fichaHTML(sel.cell, sel.nombres, sel.lngLat, datos.fecha);
+  else abrirFicha(sel.zid, sel.k, sel.lngLat);
+}
+function cerrarFicha() { $('ficha').hidden = true; sel = null; map?.setFilter('celda-sel', ['==', ['get', 'k'], -1]); avisoVista(); }
+
+// ---------- Aviso "aquí no hay sitios" ----------
+function diagnosticoVista(b) {
+  const [W, S_, E, N] = b;
+  const grupos = { prohibido: 0, region: 0, frontera: 0, terreno: 0 }, nombres = new Map(), ejemplo = {};
+  let total = 0, permiso = 0;
+  for (const id of activas) {
+    const z = teselas.get(id), g = z.grid;
+    const i0 = Math.max(0, Math.floor((W - g.w) / g.dLon)), i1 = Math.min(g.cols - 1, Math.floor((E - g.w) / g.dLon));
+    const j0 = Math.max(0, Math.floor((S_ - g.s) / g.dLat)), j1 = Math.min(g.rows - 1, Math.floor((N - g.s) / g.dLat));
+    if (i0 > i1 || j0 > j1) continue;
+    const paso = Math.max(1, Math.ceil(Math.sqrt(((i1 - i0 + 1) * (j1 - j0 + 1)) / 3000)));
+    for (let j = j0; j <= j1; j += paso) for (let i = i0; i <= i1; i += paso) {
+      const k = j * g.cols + i, c = z.celdas[k], cell = adaptar(c), v = C.evaluate(cell, modalidad, rules);
+      const grupo = v.estado === 'prohibido' ? 'prohibido' : v.estado !== 'sin_datos' ? 'terreno' : cell.region === 'frontera' ? 'frontera' : 'region';
+      grupos[grupo]++; total++;
+      if (v.estado === 'permiso') permiso++;
+      if (grupo === 'prohibido') {
+        const clave = v.si?.proteccion_alguna ? (c.n?.[0] || C.CATEGORIAS[cell.cats[0]] || '') : '';
+        const n = nombres.get(clave) || { n: 0, v, zid: id, k, i, j, g };
+        n.n++; nombres.set(clave, n);
+      }
+      ejemplo[grupo] ||= { zid: id, k, i, j, g, v };
+    }
+  }
+  if (!total) return null;
+  const [grupo, n] = Object.entries(grupos).sort((a, b) => b[1] - a[1])[0];
+  const parte = n / total >= 0.85 ? '' : 'En la mayor parte de esta vista: ';
+  let ej = ejemplo[grupo], titulo, texto;
+  if (grupo === 'prohibido') {
+    const [clave, top] = [...nombres.entries()].sort((a, b) => b[1].n - a[1].n)[0];
+    ej = top;
+    titulo = 'Aquí no se puede dormir';
+    texto = `${parte}${clave ? `<b>${esc(clave)}</b>. ` : ''}${esc(top.v.titulo)}. Solo se tolera el vivac de emergencia (mal tiempo, lesión u oscuridad).`;
+  } else if (grupo === 'region') {
+    titulo = 'Sin normas para esta zona';
+    texto = `${parte}la app solo conoce las normas de ${Object.values(rules.regiones).map((r) => esc(r.nombre)).join(', ')}. Aquí no puede saber si se puede dormir.`;
+  } else if (grupo === 'frontera') {
+    titulo = 'Zona fronteriza';
+    texto = 'Cerca de la frontera la app no sabe qué normas aplicar. Comprueba en qué país estás.';
+  } else {
+    titulo = 'Ningún sitio con estos filtros';
+    texto = `${parte}${permiso / n > 0.5 ? 'Solo se puede dormir con permiso del propietario. ' : ''}No hay sitios que cumplan tus filtros en esta vista (terreno llano y despejado a menos de ${filtro.dist} m del sendero${filtro.nota ? `, nota ${filtro.nota}+` : ''}). Prueba a relajar los filtros.`;
+  }
+  const [lng, lat] = C.cellCenter(ej.g, ej.i, ej.j);
+  return { titulo, texto, ej: { zid: ej.zid, k: ej.k, lngLat: { lng, lat } }, tipo: grupo === 'prohibido' ? 'prohibido' : grupo === 'terreno' ? 'otro' : 'sin-normas' };
+}
+
+function avisoVista() {
+  const caja = $('motivo');
+  if (!caja) return;
+  const ocupado = !$('resultados').hidden || ['filtros', 'zonas', 'zona', 'sitio', 'panel-ruta', 'ficha'].some((id) => !$(id).hidden);
+  if (!map || !datos || ocupado || map.getZoom() < 11) { caja.hidden = true; return; }
+  const b = bboxVista();
+  if (sitios.some((x) => enBbox(x, b))) { caja.hidden = true; return; }
+  let d = diagnosticoVista(b);
+  if (!d) {
+    const cubierta = teselasEn(b).length > 0;
+    d = cubierta
+      ? { titulo: navigator.onLine ? 'Cargando normas…' : 'Sin normas descargadas aquí', texto: navigator.onLine ? 'Un momento.' : 'Descarga esta zona con conexión para ver las normas sin cobertura.', ej: null, tipo: 'otro' }
+      : { titulo: 'Fuera de la región cubierta', texto: 'La app cubre los Alpes bávaros, Tirol, Salzburgo y la parte alpina de Alta Austria.', ej: null, tipo: 'sin-normas' };
+  }
+  $('motivo-titulo').textContent = d.titulo;
+  $('motivo-texto').innerHTML = d.texto;
+  caja._ej = d.ej; caja.dataset.tipo = d.tipo;
+  $('motivo-norma').hidden = !d.ej;
+  $('motivo-ir').hidden = !sitios.length;
+  caja.hidden = false;
+}
+
+function irAlMasCercano() {
+  const c = map.getCenter();
+  let best = null, bd = Infinity;
+  for (const x of sitios) { const d = C.haversine(c.lat, c.lng, x.lat, x.lon); if (d < bd) { bd = d; best = x; } }
+  if (!best) return;
+  map.flyTo({ center: [best.lon, best.lat], zoom: Math.max(map.getZoom(), 14) });
+  abrirSitio(best.n);
+}
 
 // ---------- Zonas ----------
+function recuentos() {
+  const r = datos.zonas.map(() => ({ v: 0, a: 0, r: 0, t: 0 }));
+  for (const x of sitios) {
+    if (x.zona < 0 || !r[x.zona]) continue;
+    const z = r[x.zona]; z.t++;
+    if (x.nota >= 8) z.v++; else if (x.nota >= 5) z.a++; else z.r++;
+  }
+  return r;
+}
+const chips = (c) => `<span class="v" aria-label="${c.v} con nota 8 o más">${c.v}</span><span class="a" aria-label="${c.a} con nota 5 a 7">${c.a}</span>${c.r ? `<span class="r" aria-label="${c.r} con nota menor de 5">${c.r}</span>` : ''}`;
 function listarZonas() {
-  $('zonas-lista').innerHTML = zonas.length ? zonas.map((z) => `
-    <li><button class="zona-ir" data-id="${esc(z.id)}">${esc(z.nombre)}<small>${z.caminos?.length ? nSitios(sitios.filter((x) => x.zid === z.id).length) + ' de vivac' : 'Sin senderos: vuelve a prepararla'}${z.v === 2 ? '' : ' · versión antigua'} · ${z.refugios.length} refugios</small></button>
-    <button class="zona-borrar" data-id="${esc(z.id)}" aria-label="Borrar zona">Borrar</button></li>`).join('')
-    : '<li class="nada">Aún no has guardado ninguna zona.</li>';
-  $('zonas-lista').insertAdjacentHTML('beforeend', `<li class="nada">Versión de la app: ${esc(VERSION)} · normas ${esc(rules.version)}</li>`);
-  $('sitio').hidden = true; $('ficha').hidden = true; $('zonas').hidden = false;
+  if (!datos) { aviso('Los sitios aún no se han cargado.'); return; }
+  const orden = document.querySelector('#zonas-orden [aria-pressed=true]').dataset.orden;
+  const rc = recuentos(), ref = posicion ? { lng: posicion[0], lat: posicion[1] } : map.getCenter();
+  let filas = datos.zonas.map((z, i) => {
+    const cx = (z.bb[0] + z.bb[2]) / 2, cy = (z.bb[1] + z.bb[3]) / 2;
+    return { z, i, c: rc[i], dist: C.haversine(ref.lat, ref.lng, cy, cx) };
+  });
+  if (orden === 'bajadas') filas = filas.filter((f) => descargadas[f.z.n]);
+  else if (orden !== 'nombre') filas = filas.filter((f) => f.c.t > 0);
+  filas.sort(orden === 'buenos' ? (a, b) => b.c.v - a.c.v || b.c.a - a.c.a : orden === 'cerca' ? (a, b) => a.dist - b.dist : (a, b) => a.z.n.localeCompare(b.z.n, 'de'));
+  $('zonas-sub').textContent = `${datos.zonas.length} zona${datos.zonas.length === 1 ? '' : 's'} · recuento con tus filtros (${$('filtros-resumen').textContent.split(' · ').slice(1).join(' · ')})`;
+  $('zonas-lista').innerHTML = filas.length ? filas.map((f) => `<li><button class="zona-fila" data-zona="${f.i}">
+      <span class="txt">${esc(f.z.n)}${descargadas[f.z.n] ? '<span class="bajada">sin conexión</span>' : ''}<small>${f.c.t ? nSitios(f.c.t) : 'ningún sitio con estos filtros'} · a ${fmtKm(f.dist)}</small></span>
+      <span class="recuento">${chips(f.c)}</span></button></li>`).join('')
+    : `<li class="nada">${orden === 'bajadas' ? 'Aún no has descargado ninguna zona.' : 'Ninguna zona con sitios que cumplan tus filtros.'}</li>`;
+  $('zonas-lista').insertAdjacentHTML('beforeend', `<li class="nada">Versión ${esc(VERSION)} · normas ${esc(rules.version)} · datos ${esc(new Date(datos.fecha).toLocaleDateString('es'))}</li>`);
+  cerrarPaneles('zonas'); $('zonas').hidden = false; $('motivo').hidden = true;
 }
 
-// ---------- Senderos y curvas de nivel ----------
+function abrirZona(i, volar = true) {
+  const z = datos.zonas[i];
+  if (!z) return;
+  zonaSel = i;
+  if (volar) map.fitBounds([[z.bb[0], z.bb[1]], [z.bb[2], z.bb[3]]], { padding: { top: 120, bottom: Math.round(innerHeight * 0.5), left: 30, right: 30 }, maxZoom: 13 });
+  const enZona = sitios.filter((x) => x.zona === i), c = recuentos()[i];
+  $('zona-titulo').textContent = z.n;
+  $('zona-sub').textContent = enZona.length ? `${nSitios(enZona.length)} con tus filtros` : 'Ningún sitio con tus filtros';
+  $('zona-recuento').innerHTML = `${chips(c)}<small class="sub" style="margin-left:6px">verde 8–10 · amarillo 5–7</small>`;
+  $('zona-lista').innerHTML = enZona.slice(0, 8).map((x) => `<li><button data-n="${x.n}"><span class="num" style="background:${colorNota(x.nota)};color:${textoNota(x.nota)}">${x.nota}</span>
+    <span class="txt"><b>${esc(tituloSitio(x))}</b><small>${x.e.toLocaleString('es')} m · ${fmtM(x.d)} del sendero${x.agua != null ? ` · agua a ${fmtDist(x.agua)}` : ''}</small></span></button></li>`).join('') || '<li class="nada">Relaja los filtros para ver sitios aquí.</li>';
+  estadoDescarga(z);
+  cerrarPaneles('zona'); $('zona').hidden = false; $('motivo').hidden = true;
+}
+
+// ---------- Descargar zona para usarla sin conexión ----------
+function urlsZona(z) {
+  const m = 0.02, bb = [z.bb[0] - m, z.bb[1] - m, z.bb[2] + m, z.bb[3] + m], urls = [];
+  const plantilla = map.getSource('openmaptiles')?.tiles?.[0];
+  if (plantilla) for (let zz = 8; zz <= 14; zz++) for (const [, x, y] of C.tilesForBbox(bb, zz)) urls.push(plantilla.replace('{z}', zz).replace('{x}', x).replace('{y}', y));
+  for (let zz = 8; zz <= 12; zz++) for (const [, x, y] of C.tilesForBbox(bb, zz)) urls.push(DEM.replace('{z}', zz).replace('{x}', x).replace('{y}', y));
+  const datosT = teselasEn(bb).map((id) => new URL(`${DATOS}t/${id}.json`, location.href).href);
+  return { urls: [...datosT, ...urls], mapa: !!plantilla, nDatos: datosT.length };
+}
+function estadoDescarga(z) {
+  const d = descargadas[z.n], { urls, nDatos } = urlsZona(z);
+  const mb = Math.max(1, Math.round((urls.length - nDatos) * 0.035 + nDatos * 0.7));
+  $('zona-descarga-txt').textContent = d
+    ? `Descargada el ${new Date(d.fecha).toLocaleDateString('es')}: mapa, relieve, senderos y normas funcionan sin cobertura.`
+    : `Los sitios ya funcionan sin conexión. Descarga el mapa detallado, los senderos y las normas de esta zona (unos ${mb} MB) antes de salir.`;
+  $('zona-bajar').textContent = d ? 'Actualizar descarga' : `Descargar (≈ ${mb} MB)`;
+  $('zona-borrar').hidden = !d;
+}
+async function bajarZona() {
+  const z = datos.zonas[zonaSel];
+  if (!z) return;
+  if (!navigator.onLine) { aviso('Hace falta conexión para descargar la zona.'); return; }
+  const { urls, mapa } = urlsZona(z);
+  const barra = $('zona-barra'), boton = $('zona-bajar');
+  barra.hidden = false; boton.disabled = true;
+  let hechas = 0, fallos = 0;
+  for (let i = 0; i < urls.length; i += 8) {
+    await Promise.all(urls.slice(i, i + 8).map((u) => fetch(u).then((r) => { if (!r.ok && r.status !== 404) fallos++; }, () => { fallos++; })));
+    hechas = Math.min(urls.length, i + 8);
+    barra.firstElementChild.style.width = `${(100 * hechas) / urls.length}%`;
+    boton.textContent = `Descargando… ${Math.round((100 * hechas) / urls.length)} %`;
+  }
+  barra.hidden = true; boton.disabled = false;
+  if (fallos > urls.length * 0.1) { aviso(`No se pudo descargar todo (${fallos} fallos). Vuelve a intentarlo con mejor conexión.`); estadoDescarga(z); return; }
+  descargadas[z.n] = { fecha: new Date().toISOString(), bb: z.bb };
+  localSet('descargadas', JSON.stringify(descargadas));
+  estadoDescarga(z);
+  aviso(`${z.n} descargada${mapa ? '' : ' (sin el mapa base: abre el mapa con conexión y vuelve a descargar)'}. Ya funciona sin cobertura.`);
+}
+async function borrarZona() {
+  const z = datos.zonas[zonaSel];
+  if (!z) return;
+  const b = $('zona-borrar');
+  if (b.dataset.confirmar !== '1') { b.dataset.confirmar = '1'; b.textContent = '¿Seguro?'; return; }
+  b.dataset.confirmar = ''; b.textContent = 'Borrar';
+  const { urls } = urlsZona(z);
+  // Las teselas compartidas con otra zona descargada se conservan.
+  const otras = new Set(Object.entries(descargadas).filter(([n]) => n !== z.n).flatMap(([, d]) => urlsZona({ bb: d.bb }).urls));
+  for (const nombre of await caches.keys()) {
+    const c = await caches.open(nombre);
+    for (const u of urls) if (!otras.has(u)) await c.delete(u);
+  }
+  delete descargadas[z.n]; localSet('descargadas', JSON.stringify(descargadas));
+  estadoDescarga(z);
+  aviso(`Descarga de ${z.n} borrada.`);
+}
+
+// ---------- Buscador ----------
+async function prepararIndice() {
+  if (indice || !datos) return indice;
+  if (!lugares) lugares = await fetch(`${DATOS}lugares.json`).then((r) => (r.ok ? r.json() : null)).catch(() => null) || { picos: [], pueblos: [] };
+  indice = [
+    ...datos.zonas.map((z, i) => ({ n: z.n, tipo: 'zona', etiqueta: 'Zona', i, lon: (z.bb[0] + z.bb[2]) / 2, lat: (z.bb[1] + z.bb[3]) / 2 })),
+    ...datos.refugios.map(([lon, lat, n, t, ele]) => ({ n, tipo: 'refugio', etiqueta: 'Refugio', lon, lat, extra: [t, ele && `${ele.toLocaleString('es')} m`].filter(Boolean).join(' · ') })),
+    ...lugares.picos.map(([n, lon, lat, ele]) => ({ n, tipo: 'pico', etiqueta: 'Pico', lon, lat, extra: ele ? `${ele.toLocaleString('es')} m` : '' })),
+    ...lugares.pueblos.map(([n, lon, lat]) => ({ n, tipo: 'pueblo', etiqueta: 'Pueblo', lon, lat })),
+  ].filter((x) => x.n);
+  for (const x of indice) x.nn = norm(x.n);
+  return indice;
+}
+const PRIORIDAD = { zona: 0, refugio: 1, pico: 2, pueblo: 3 };
+async function buscar(texto) {
+  const q = norm(texto.trim()), lista = $('resultados');
+  $('q-borrar').hidden = !texto;
+  if (q.length < 2) { lista.hidden = true; avisoVista(); return; }
+  await prepararIndice();
+  if (!indice) return;
+  const res = [];
+  for (const x of indice) {
+    const p = x.nn.indexOf(q);
+    if (p < 0) continue;
+    const inicioPalabra = p === 0 ? 0 : /[\s\-/(]/.test(x.nn[p - 1]) ? 1 : 2;
+    res.push({ x, s: inicioPalabra * 10 + PRIORIDAD[x.tipo] + x.n.length / 100 });
+  }
+  res.sort((a, b) => a.s - b.s);
+  const rc = datos ? recuentos() : [];
+  lista.innerHTML = res.length ? res.slice(0, 8).map(({ x }, k) => `<li><button data-k="${k}"><span class="tipo ${x.tipo}">${x.etiqueta}</span>
+    <span>${esc(x.n)}<small>${x.tipo === 'zona' ? `${nSitios(rc[x.i]?.t || 0)} con tus filtros` : esc(x.extra || '')}</small></span></button></li>`).join('')
+    : '<li class="nada">Nada encontrado en la región cubierta.</li>';
+  lista._res = res.slice(0, 8).map((r) => r.x);
+  lista.hidden = false; $('motivo').hidden = true;
+}
+function irA(x) {
+  $('resultados').hidden = true; $('q').value = x.n; $('q').blur();
+  if (x.tipo === 'zona') { abrirZona(x.i); return; }
+  cerrarPaneles();
+  map.flyTo({ center: [x.lon, x.lat], zoom: x.tipo === 'pueblo' ? 12.5 : 14 });
+}
+
+// ---------- Sitio ----------
+function tituloSitio(x) {
+  if (x.agua != null && x.agua <= 300) return x.s <= 6 ? 'Llano junto al agua' : 'Rellano junto al agua';
+  if (x.refugio && x.refugio.d <= 800) return `Cerca de ${x.refugio.name}`;
+  return x.s <= 6 ? 'Prado llano' : 'Rellano';
+}
+function enlacesExternos(x) {
+  const ll = `${x.lat.toFixed(5)},${x.lon.toFixed(5)}`, nombre = `Vivac ${x.nota}/10 · ${tituloSitio(x)}`;
+  const android = /android/i.test(navigator.userAgent);
+  const tienda = 'https://play.google.com/store/apps/details?id=com.mapswithme.maps.pro';
+  $('btn-mapsme').href = android
+    ? `intent://map?v=1&ll=${ll}&n=${encodeURIComponent(nombre)}#Intent;scheme=mapsme;package=com.mapswithme.maps.pro;S.browser_fallback_url=${encodeURIComponent(tienda)};end`
+    : `mapsme://map?v=1&ll=${ll}&n=${encodeURIComponent(nombre)}`;
+  $('btn-geo').href = `geo:${ll}?q=${ll}(${encodeURIComponent(nombre)})`;
+  $('btn-copiar').dataset.ll = ll;
+}
+function abrirSitio(n) {
+  const x = sitios.find((y) => y.n === n);
+  if (!x) return;
+  sitioSel = x;
+  map.setFilter('sitio-sel', ['==', ['get', 'n'], n]);
+  const est = C.ESTADOS[x.estado], num = $('sitio-num');
+  num.textContent = x.nota; num.style.background = colorNota(x.nota); num.style.color = textoNota(x.nota);
+  num.setAttribute('aria-label', `Nota ${x.nota} sobre 10`);
+  $('sitio-titulo').textContent = tituloSitio(x);
+  const zona = datos.zonas[x.zona]?.n;
+  $('sitio-sub').textContent = `Nota ${x.nota}/10 · ${est.nombre}${zona ? ` · ${zona}` : ''}`;
+  const pt = x.partes;
+  $('sitio-nota').innerHTML = [['Norma', pt.norma, 5], ['Llano', pt.llano, 2], ['Superficie', pt.superficie, 1], ['Agua', pt.agua, 2]]
+    .map(([k, v, m]) => `<span><i style="width:${(v / m) * 100}%"></i></span><b>${esc(k)} ${v}/${m}</b>`).join('');
+  const cuarto = x.agua != null ? [fmtDist(x.agua), 'al agua'] : x.refugio ? [fmtDist(x.refugio.d), 'al refugio'] : ['—', 'agua cerca'];
+  $('sitio-datos').innerHTML = [[x.e.toLocaleString('es'), 'metros'], [`${x.s}°`, 'pendiente'], [fmtM(x.d), 'al sendero'], cuarto]
+    .map(([v, l]) => `<div><b>${esc(v)}</b><span>${esc(l)}</span></div>`).join('');
+  enlacesExternos(x);
+  $('resultados').hidden = true;
+  cerrarPaneles('sitio'); $('sitio').hidden = false; $('motivo').hidden = true;
+}
+function cerrarSitio() { $('sitio').hidden = true; sitioSel = null; map?.setFilter('sitio-sel', ['==', ['get', 'n'], -1]); }
+function siguienteSitio() {
+  if (!sitioSel) return;
+  // El siguiente mejor sitio dentro de la vista; si no hay más, el siguiente de la lista.
+  const b = bboxVista(), visibles = sitios.filter((x) => enBbox(x, b));
+  const pos = visibles.indexOf(sitioSel);
+  const x = visibles.length > 1 ? visibles[(pos + 1) % visibles.length] : sitios[sitioSel.n % sitios.length];
+  abrirSitio(x.n); map.easeTo({ center: [x.lon, x.lat] });
+}
+
+// ---------- Ruta ----------
+async function cargarRelieve(bbox) {
+  const z = 12, tiles = C.tilesForBbox(bbox, z), mapa = new Map();
+  await Promise.all(tiles.map(async ([tz, x, y]) => {
+    try {
+      const r = await fetch(DEM.replace('{z}', tz).replace('{x}', x).replace('{y}', y));
+      if (!r.ok) return;
+      const bmp = await createImageBitmap(await r.blob());
+      const cv = document.createElement('canvas'); cv.width = cv.height = 256;
+      const cx = cv.getContext('2d', { willReadFrequently: true });
+      cx.drawImage(bmp, 0, 0);
+      mapa.set(`${x}/${y}`, cx.getImageData(0, 0, 256, 256).data);
+    } catch { /* tesela sin datos */ }
+  }));
+  return (lon, lat) => {
+    const [px, py] = C.lonLatToPixel(lon, lat, z);
+    const d = mapa.get(`${Math.floor(px / 256)}/${Math.floor(py / 256)}`);
+    if (!d) return NaN;
+    const i = ((Math.floor(py) % 256) * 256 + (Math.floor(px) % 256)) * 4;
+    return C.terrarium(d[i], d[i + 1], d[i + 2]);
+  };
+}
+let redRutas = null;
+async function red(x) {
+  const bb = [x.lon - 0.12, x.lat - 0.08, x.lon + 0.12, x.lat + 0.08], ids = teselasEn(bb);
+  const clave = ids.join();
+  if (redRutas?.clave === clave) return redRutas;
+  aviso('Preparando senderos y relieve para la ruta…', 20000);
+  const ts = (await Promise.allSettled(ids.map(cargarTesela))).filter((r) => r.status === 'fulfilled').map((r) => r.value);
+  const caminos = ts.flatMap((t) => t.caminos);
+  if (!caminos.length) return null;
+  const altura = await cargarRelieve(bb);
+  redRutas = { clave, bb, altura, grafo: S.grafo(caminos, altura) };
+  aviso('');
+  return redRutas;
+}
+async function rutaHasta(x) {
+  const r0 = await red(x).catch(() => null);
+  if (!r0) { aviso(navigator.onLine ? 'No hay senderos cerca de este sitio.' : 'Sin conexión: descarga esta zona antes para calcular rutas.'); return; }
+  const dentro = (p) => p && enBbox({ lon: p[0], lat: p[1] }, r0.bb);
+  const calcular = (origen) => {
+    if (!dentro(origen)) { aviso('El punto de salida está demasiado lejos (máx. unos 9 km). Elige uno más cercano.'); abrirSitio(x.n); return; }
+    const r = S.ruta(r0.grafo, origen, [x.lon, x.lat], r0.altura);
+    if (r.error) { aviso(r.error); abrirSitio(x.n); return; }
+    rutaActual = { r, x, origen };
+    map.getSource('ruta').setData({ type: 'Feature', geometry: { type: 'LineString', coordinates: r.coords }, properties: {} });
+    map.getSource('salida').setData({ type: 'Feature', geometry: { type: 'Point', coordinates: origen }, properties: {} });
+    const lons = r.coords.map((p) => p[0]), lats = r.coords.map((p) => p[1]);
+    map.fitBounds([[Math.min(...lons), Math.min(...lats)], [Math.max(...lons), Math.max(...lats)]], { padding: { top: 80, bottom: Math.round(innerHeight * 0.55), left: 30, right: 30 } });
+    aviso('');
+    mostrarRuta();
+  };
+  if (dentro(posicion)) calcular(posicion);
+  else {
+    eligiendoSalida = calcular;
+    $('sitio').hidden = true;
+    aviso('Toca en el mapa el punto de salida: un aparcamiento, un pueblo o un refugio. (Con tu posición GPS activada, se usa sola.)', 30000);
+  }
+}
+function salidaFecha() {
+  const v = $('salida').value, d = new Date();
+  if (v) { const [h, mi] = v.split(':').map(Number); d.setHours(h, mi, 0, 0); }
+  return d;
+}
+function mostrarRuta() {
+  const { r, x } = rutaActual;
+  const t0 = salidaFecha(), sol = C.sunTimes(t0, x.lat, x.lon);
+  $('ruta-titulo').textContent = `Ruta a ${tituloSitio(x)} · nota ${x.nota}`;
+  $('ruta-resumen').textContent = `${fmtKm(r.dist)} · +${r.subida.toLocaleString('es')} m · −${r.bajada.toLocaleString('es')} m · ${fmtHoras(r.horas)} · ocaso ${hora(sol.sunset)}`;
+  const en = S.sitiosEnRuta(r, sitios.filter((y) => enBbox(y, redRutas.bb)), filtro.dist);
+  $('perfil').innerHTML = perfilSVG(r, en);
+  $('ruta-lista').innerHTML = en.length ? en.map((y) => {
+    const llegada = new Date(t0.getTime() + y.horas * 3600e3), tarde = sol.sunset && llegada > sol.sunset, est = C.ESTADOS[y.estado];
+    return `<li><button data-n="${y.n}"><span class="num" style="background:${colorNota(y.nota)};color:${textoNota(y.nota)}" aria-label="Nota ${y.nota}">${y.nota}</span>
+      <span class="txt"><b>${esc(tituloSitio(y))}</b><small>km ${y.km.toLocaleString('es', { maximumFractionDigits: 1 })} · ${y.e.toLocaleString('es')} m · llegada ${hora(llegada)}${tarde ? ' · <em>tras el ocaso</em>' : ''}</small></span>
+      <span class="est" style="color:${est.color}">${esc(est.nombre)}</span></button></li>`;
+  }).join('') : '<li class="nada">Ningún sitio con tus filtros a lo largo de la ruta.</li>';
+  cerrarPaneles('panel-ruta'); $('panel-ruta').hidden = false;
+}
+function perfilSVG(r, en) {
+  const W = 354, H = 120, top = 16, bot = 104;
+  const pts = r.perfil.filter((p) => p.e != null);
+  if (pts.length < 2) return '<p class="nota">Sin datos de altitud para el perfil.</p>';
+  const D = r.dist || 1, emin = Math.min(...pts.map((p) => p.e)), emax = Math.max(...pts.map((p) => p.e)), rng = Math.max(50, emax - emin);
+  const X = (d) => (d / D) * W, Y = (e) => bot - ((e - emin) / rng) * (bot - top);
+  const linea = pts.map((p, i) => `${i ? 'L' : 'M'}${X(p.d).toFixed(1)} ${Y(p.e).toFixed(1)}`).join(' ');
+  const bandas = en.map((y) => {
+    const x0 = Math.min(W - 16, Math.max(0, X(y.km * 1000) - 8));
+    return `<rect x="${x0.toFixed(1)}" y="${top}" width="16" height="${bot - top}" fill="${colorNota(y.nota)}" opacity="0.3"></rect><text x="${(x0 + 8).toFixed(1)}" y="12" text-anchor="middle" font-size="11" font-weight="700" fill="#F5E3B3">${y.nota}</text>`;
+  }).join('');
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Perfil de altitud de la ruta">${bandas}
+    <path d="${linea} L${W} ${bot} L0 ${bot} Z" fill="#262452"></path><path d="${linea}" fill="none" stroke="#E79B52" stroke-width="2.5"></path>
+    <line x1="0" y1="${bot}" x2="${W}" y2="${bot}" stroke="#2c4a66"></line>
+    <text x="0" y="118" font-size="11" fill="#b9c3cf">0 km · ${Math.round(emin).toLocaleString('es')} m</text>
+    <text x="${W}" y="118" font-size="11" fill="#b9c3cf" text-anchor="end">${fmtKm(D)} · máx. ${Math.round(emax).toLocaleString('es')} m</text></svg>`;
+}
+function cerrarRuta() {
+  $('panel-ruta').hidden = true;
+  map.getSource('ruta')?.setData({ type: 'FeatureCollection', features: [] });
+  map.getSource('salida')?.setData({ type: 'FeatureCollection', features: [] });
+  if (rutaActual && sitios.includes(rutaActual.x)) abrirSitio(rutaActual.x.n);
+  rutaActual = null;
+  avisoVista();
+}
+
+// ---------- Capas del mapa ----------
 const ANCHO = (f) => ['interpolate', ['linear'], ['zoom'], 11, 0.8 * f, 14, 2 * f, 17, 4 * f];
 const ESTILO_CAMINO = [
   { id: 'pista', nombre: 'Pista', grados: ['pista'], color: '#8d5a2b', dash: null, f: 1 },
@@ -332,19 +590,15 @@ const ESTILO_CAMINO = [
   { id: 't456', nombre: 'Alpino (T4–T6)', grados: ['T4', 'T5', 'T6'], color: '#1e5bb8', dash: [2.5, 1.2], f: 1.1 },
   { id: 'vf', nombre: 'Vía ferrata', grados: ['VF'], color: '#6a1b9a', dash: [0.6, 1.2], f: 1.3 },
 ];
-
 function capasSenderos(antes) {
-  // Senderos del mapa base (en cualquier sitio, también sin preparar la zona)
   const base = { type: 'line', source: 'openmaptiles', 'source-layer': 'transportation', minzoom: 12 };
   map.addLayer({ ...base, id: 'sendas-base', filter: ['==', ['get', 'class'], 'path'], paint: { 'line-color': '#b3261e', 'line-width': ANCHO(0.8), 'line-dasharray': [2, 1.5], 'line-opacity': 0.85 } }, antes);
   map.addLayer({ ...base, id: 'pistas-base', filter: ['==', ['get', 'class'], 'track'], paint: { 'line-color': '#8d5a2b', 'line-width': ANCHO(0.8), 'line-opacity': 0.85 } }, antes);
-  // Senderos de la zona preparada, con su dificultad SAC
   map.addSource('caminos', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
   map.addLayer({ id: 'caminos-halo', type: 'line', source: 'caminos', minzoom: 11, paint: { 'line-color': '#ffffff', 'line-opacity': 0.8, 'line-width': ANCHO(2.2) } }, antes);
   for (const e of ESTILO_CAMINO) {
     map.addLayer({
-      id: `caminos-${e.id}`, type: 'line', source: 'caminos', minzoom: 11,
-      filter: ['in', ['get', 'g'], ['literal', e.grados]],
+      id: `caminos-${e.id}`, type: 'line', source: 'caminos', minzoom: 11, filter: ['in', ['get', 'g'], ['literal', e.grados]],
       layout: { 'line-cap': e.dash ? 'butt' : 'round', 'line-join': 'round' },
       paint: { 'line-color': e.color, 'line-width': ANCHO(e.f), ...(e.dash ? { 'line-dasharray': e.dash } : {}) },
     }, antes);
@@ -355,7 +609,6 @@ function capasSenderos(antes) {
     paint: { 'text-color': '#5a1410', 'text-halo-color': '#fff', 'text-halo-width': 1.5 },
   });
 }
-
 async function curvasDeNivel(antes) {
   try {
     const mod = await import(CONTOUR);
@@ -374,394 +627,187 @@ async function curvasDeNivel(antes) {
     }, antes);
   } catch (e) { console.warn('Curvas de nivel no disponibles', e); }
 }
-
-// ---------- Sitios de vivac ----------
-async function contextoZona(z) {
-  let c = cacheZona.get(z.id);
-  if (c) return c;
-  const altura = await cargarRelieve(z.bbox, () => {});
-  const g = z.grid;
-  const celda = (lon, lat) => {
-    const i = Math.floor((lon - g.w) / g.dLon), j = Math.floor((lat - g.s) / g.dLat);
-    if (i < 0 || j < 0 || i >= g.cols || j >= g.rows) return null;
-    return adaptar(z.celdas[j * g.cols + i]);
-  };
-  const idx = (lista) => (lista ? new S.IndiceFormas(lista.map(S.aForma)) : null);
-  c = { altura, celda, bosque: idx(z.formas?.bosque), glaciar: idx(z.formas?.glaciar), lagos: idx(z.formas?.lagos),
-    agua: z.agua ? new S.IndicePuntos(z.agua) : null, cands: null, ok: {}, grafo: null };
-  cacheZona.set(z.id, c);
-  return c;
+function capas() {
+  const primeraEtiqueta = map.getStyle().layers.find((l) => l.type === 'symbol')?.id;
+  const vacio = { type: 'FeatureCollection', features: [] };
+  map.addSource('dem', { type: 'raster-dem', tiles: [DEM], encoding: 'terrarium', tileSize: 256, maxzoom: 12, attribution: 'Relieve: Mapzen/AWS Terrain Tiles' });
+  map.addLayer({ id: 'sombreado', type: 'hillshade', source: 'dem', paint: { 'hillshade-exaggeration': 0.35 } }, primeraEtiqueta);
+  const verCeldas = localGet('verCeldas') === '1';
+  map.addSource('celdas', { type: 'geojson', data: vacio });
+  map.addLayer({
+    id: 'celdas', type: 'fill', source: 'celdas', layout: { visibility: verCeldas ? 'visible' : 'none' },
+    paint: { 'fill-color': ['match', ['get', 'e'], ...Object.entries(C.ESTADOS).flatMap(([k, v]) => [k, v.color]), '#8a8f98'], 'fill-opacity': ['case', ['==', ['get', 'a'], 0], 0.12, 0.42] },
+  }, primeraEtiqueta);
+  map.addLayer({
+    id: 'no-dormir', type: 'fill', source: 'celdas', filter: ['in', ['get', 'e'], ['literal', ['prohibido', 'sin_datos']]],
+    layout: { visibility: verCeldas ? 'none' : 'visible' },
+    paint: { 'fill-color': ['match', ['get', 'e'], 'prohibido', '#c8312b', '#5d6662'], 'fill-opacity': ['match', ['get', 'e'], 'prohibido', 0.2, 0.22], 'fill-antialias': false },
+  }, primeraEtiqueta);
+  map.addLayer({ id: 'celda-sel', type: 'line', source: 'celdas', filter: ['==', ['get', 'k'], -1], paint: { 'line-color': '#111', 'line-width': 2.5 } });
+  capasSenderos(primeraEtiqueta);
+  curvasDeNivel('sendas-base');
+  map.addSource('refugios', { type: 'geojson', data: { type: 'FeatureCollection', features: (datos?.refugios || []).map(([lon, lat, name, type]) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [lon, lat] }, properties: { name, type } })) } });
+  map.addLayer({ id: 'refugios', type: 'circle', source: 'refugios', minzoom: 10, paint: { 'circle-radius': 5, 'circle-color': '#fff', 'circle-stroke-color': '#262452', 'circle-stroke-width': 2 } });
+  map.addLayer({ id: 'refugios-nombre', type: 'symbol', source: 'refugios', minzoom: 12, layout: { 'text-field': ['get', 'name'], 'text-size': 12, 'text-offset': [0, 1.1], 'text-anchor': 'top', 'text-font': ['Noto Sans Regular'] }, paint: { 'text-color': '#102336', 'text-halo-color': '#fff', 'text-halo-width': 1.5 } });
+  map.addSource('ruta', { type: 'geojson', data: vacio });
+  map.addLayer({ id: 'ruta-halo', type: 'line', source: 'ruta', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#102336', 'line-width': 9 } });
+  map.addLayer({ id: 'ruta', type: 'line', source: 'ruta', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#E79B52', 'line-width': 5 } });
+  map.addSource('salida', { type: 'geojson', data: vacio });
+  map.addLayer({ id: 'salida', type: 'circle', source: 'salida', paint: { 'circle-radius': 7, 'circle-color': '#F5E3B3', 'circle-stroke-color': '#102336', 'circle-stroke-width': 3 } });
+  // Sitios: agrupados al alejar el mapa; el color del grupo es el de su mejor sitio.
+  map.addSource('sitios', { type: 'geojson', data: vacio, cluster: true, clusterMaxZoom: 11, clusterRadius: 42, clusterProperties: { mejor: ['max', ['get', 'nota']] } });
+  map.addLayer({
+    id: 'grupos', type: 'circle', source: 'sitios', filter: ['has', 'point_count'],
+    paint: { 'circle-color': COLOR_PASO('mejor'), 'circle-radius': ['step', ['get', 'point_count'], 14, 10, 17, 50, 21, 200, 26], 'circle-stroke-color': '#102336', 'circle-stroke-width': 2.5, 'circle-opacity': 0.92 },
+  });
+  map.addLayer({
+    id: 'grupos-n', type: 'symbol', source: 'sitios', filter: ['has', 'point_count'],
+    layout: { 'text-field': ['get', 'point_count_abbreviated'], 'text-size': 12, 'text-font': ['Noto Sans Bold'], 'text-allow-overlap': true },
+    paint: { 'text-color': ['step', ['get', 'mejor'], '#ffffff', 5, '#1d1500', 8, '#ffffff'] },
+  });
+  map.addLayer({ id: 'sitio-sel', type: 'circle', source: 'sitios', filter: ['==', ['get', 'n'], -1], paint: { 'circle-radius': 22, 'circle-opacity': 0, 'circle-stroke-color': '#102336', 'circle-stroke-width': 3.5 } });
+  map.addLayer({
+    id: 'sitios', type: 'circle', source: 'sitios', filter: ['!', ['has', 'point_count']],
+    paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 9, 6, 12, 8, 13.5, 11, 16, 14], 'circle-color': COLOR_PASO('nota'), 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 2.5 },
+  });
+  map.addLayer({
+    id: 'sitios-n', type: 'symbol', source: 'sitios', minzoom: 12.5, filter: ['!', ['has', 'point_count']],
+    layout: { 'text-field': ['to-string', ['get', 'nota']], 'text-size': 12, 'text-font': ['Noto Sans Regular'], 'text-allow-overlap': true, 'text-ignore-placement': true },
+    paint: { 'text-color': ['step', ['get', 'nota'], '#ffffff', 5, '#1d1500', 8, '#ffffff'] },
+  });
 }
 
-let turnoSitios = 0;
-async function calcularSitios() {
-  const turno = ++turnoSitios, todos = [];
-  for (const z of zonas) {
-    if (!z.caminos?.length) continue;
-    const c = await contextoZona(z);
-    if (!c.cands) { progreso('Buscando sitios de vivac junto a los senderos…', 0.6); await pausa(); c.cands = S.candidatos(z.caminos, { maxD: 300 }); }
-    if (!c.ok[modalidad]) c.ok[modalidad] = S.evaluarCandidatos(c.cands, { ...c, rules, modalidad, pendMax: PEND_MAX });
-    if (turno !== turnoSitios) return;
-    for (const x of S.agruparSitios(c.ok[modalidad], distancia, { agua: c.agua, refugios: z.refugios, pendMax: PEND_MAX })) todos.push({ ...x, zid: z.id });
-  }
-  if (turno !== turnoSitios) return;
-  if (!$('progreso-texto').textContent.startsWith('Guardando')) progreso('');
-  sitios = todos.filter((x) => (!filtros.has('agua') || (x.agua != null && x.agua <= 300))
-    && (!filtros.has('llano') || x.s <= 8) && (!filtros.has('refugio') || (x.refugio && x.refugio.d <= 1500)))
-    .sort((a, b) => b.puntos - a.puntos);
-  sitios.forEach((x, i) => { x.n = i + 1; });
-  const clave = zonas.map((z) => z.id).join(','), src = map.getSource('pasillo');
-  if (src && src._vivacClave !== clave) {
-    const feats = [];
-    for (const z of zonas) { const c = cacheZona.get(z.id); if (c?.cands) for (const p of c.cands) feats.push({ type: 'Feature', geometry: { type: 'Point', coordinates: [p.lon, p.lat] }, properties: { d: p.d } }); }
-    src.setData({ type: 'FeatureCollection', features: feats }); src._vivacClave = clave;
-  }
-  map.getSource('sitios')?.setData({ type: 'FeatureCollection', features: sitios.map((x) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [x.lon, x.lat] }, properties: { n: x.n, e: x.estado, nota: x.nota } })) });
-  $('buscar-resumen').textContent = `${nSitios(sitios.length)} · hasta ${distancia} m del sendero${filtros.size ? ` · ${filtros.size} filtro${filtros.size > 1 ? 's' : ''}` : ''}`;
-  const sinSenderos = zonas.length && zonas.every((z) => !z.caminos?.length);
-  if (sinSenderos) aviso('Tus zonas se prepararon con una versión anterior. Bórralas y vuelve a prepararlas para ver los sitios de vivac.', 10000);
-  if (sitioSel) { cerrarSitio(); }
-  if (rutaActual && !$('panel-ruta').hidden) mostrarRuta();
-  avisoVista();
-}
-
-function anchoPasillo() {
-  if (!map.getLayer('pasillo')) return;
-  map.setFilter('pasillo', ['<=', ['get', 'd'], distancia]);
-}
-
-// Si en pantalla no hay ningún sitio, explica por qué (norma, región sin normas o terreno).
-function diagnosticoVista(b) {
-  const W = b.getWest(), E = b.getEast(), S = b.getSouth(), N = b.getNorth();
-  const grupos = { prohibido: 0, region: 0, frontera: 0, terreno: 0 }, nombres = new Map(), ejemplo = {};
-  let total = 0, permiso = 0;
-  for (const z of zonas) {
-    const g = z.grid;
-    const i0 = Math.max(0, Math.floor((W - g.w) / g.dLon)), i1 = Math.min(g.cols - 1, Math.floor((E - g.w) / g.dLon));
-    const j0 = Math.max(0, Math.floor((S - g.s) / g.dLat)), j1 = Math.min(g.rows - 1, Math.floor((N - g.s) / g.dLat));
-    if (i0 > i1 || j0 > j1) continue;
-    const paso = Math.max(1, Math.ceil(Math.sqrt(((i1 - i0 + 1) * (j1 - j0 + 1)) / 3000)));
-    for (let j = j0; j <= j1; j += paso) for (let i = i0; i <= i1; i += paso) {
-      const k = j * g.cols + i, c = z.celdas[k], cell = adaptar(c), v = C.evaluate(cell, modalidad, rules);
-      const grupo = v.estado === 'prohibido' ? 'prohibido' : v.estado !== 'sin_datos' ? 'terreno' : cell.region === 'frontera' ? 'frontera' : 'region';
-      grupos[grupo]++; total++;
-      if (v.estado === 'permiso') permiso++;
-      if (grupo === 'prohibido') {
-        const clave = v.si?.proteccion_alguna ? (c.n?.[0] || C.CATEGORIAS[cell.cats[0]] || '') : '';
-        const n = nombres.get(clave) || { n: 0, v, zid: z.id, k, i, j, g };
-        n.n++; nombres.set(clave, n);
-      }
-      ejemplo[grupo] ||= { zid: z.id, k, i, j, g, v };
-    }
-  }
-  if (!total) return null;
-  const [grupo, n] = Object.entries(grupos).sort((a, b) => b[1] - a[1])[0];
-  const parte = n / total >= 0.85 ? '' : 'En la mayor parte de esta vista: ';
-  let ej = ejemplo[grupo], titulo, texto;
-  if (grupo === 'prohibido') {
-    const [clave, top] = [...nombres.entries()].sort((a, b) => b[1].n - a[1].n)[0];
-    ej = top;
-    titulo = 'Aquí no se puede dormir';
-    texto = `${parte}${clave ? `<b>${esc(clave)}</b>. ` : ''}${esc(top.v.titulo)}. Solo se tolera el vivac de emergencia (mal tiempo, lesión u oscuridad).`;
-  } else if (grupo === 'region') {
-    titulo = 'Sin normas para esta zona';
-    texto = `${parte}la app solo conoce las normas de ${Object.values(rules.regiones).map((r) => esc(r.nombre)).join(' y ')}. Aquí no puede saber si se puede dormir, así que no marca sitios.`;
-  } else if (grupo === 'frontera') {
-    titulo = 'Zona fronteriza';
-    texto = 'Cerca de la frontera la app no sabe qué normas aplicar. Comprueba en qué país estás.';
-  } else {
-    titulo = 'Ningún sitio apto en esta vista';
-    texto = `${parte}${permiso / n > 0.5 ? 'Solo se puede dormir con permiso del propietario, y además n' : 'La norma lo permite, pero n'}o hay terreno llano y despejado (fuera del bosque) a menos de ${distancia} m del sendero.${distancia < 300 ? ' Prueba a ampliar la distancia.' : ''}`;
-  }
-  const [lng, lat] = C.cellCenter(ej.g, ej.i, ej.j);
-  return { titulo, texto, ej: { zid: ej.zid, k: ej.k, lngLat: { lng, lat } }, norma: grupo !== 'terreno' };
-}
-
-function avisoVista() {
-  const caja = $('motivo');
-  if (!caja) return;
-  if (!map || !zonas.length || !$('buscar-cuerpo').hidden || !$('sitio').hidden || !$('panel-ruta').hidden || !$('ficha').hidden) { caja.hidden = true; return; }
-  const b = map.getBounds();
-  const enVista = sitios.some((x) => x.lon >= b.getWest() && x.lon <= b.getEast() && x.lat >= b.getSouth() && x.lat <= b.getNorth());
-  if (enVista) { caja.hidden = true; return; }
-  const d = diagnosticoVista(b) || { titulo: 'Fuera de tus zonas', texto: 'Esta parte del mapa no está preparada. Pulsa <b>Preparar zona</b> para buscar sitios aquí.', ej: null, norma: false };
-  $('motivo-titulo').textContent = d.titulo;
-  $('motivo-texto').innerHTML = d.texto;
-  caja._ej = d.ej;
-  caja.dataset.tipo = d.norma && d.titulo.startsWith('Aquí no') ? 'prohibido' : d.norma ? 'sin-normas' : 'otro';
-  $('motivo-norma').hidden = !d.ej;
-  $('motivo-ir').hidden = !sitios.length;
-  caja.hidden = false;
-}
-function irAlMasCercano() {
-  const c = map.getCenter();
-  let best = null, bd = Infinity;
-  for (const x of sitios) { const d = C.haversine(c.lat, c.lng, x.lat, x.lon); if (d < bd) { bd = d; best = x; } }
-  if (!best) return;
-  map.flyTo({ center: [best.lon, best.lat], zoom: Math.max(map.getZoom(), 14) });
-  abrirSitio(best.n);
-}
-
-function cambiarDistancia(v) {
-  distancia = Number(v);
-  for (const id of ['dist', 'dist2']) $(id).value = distancia;
-  $('dist-txt').textContent = `${distancia} m del sendero`;
-  $('dist2-txt').textContent = `${distancia} m`;
-  anchoPasillo();
-  clearTimeout(cambiarDistancia.t);
-  cambiarDistancia.t = setTimeout(calcularSitios, 150);
-}
-
-const fmtM = (m) => `${Math.round(m).toLocaleString('es')} m`;
-const fmtKm = (m) => `${(m / 1000).toLocaleString('es', { maximumFractionDigits: 1 })} km`;
-const fmtDist = (m) => (m < 1000 ? fmtM(m) : fmtKm(m));
-const fmtHoras = (h) => { const m = Math.round(h * 60); return `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} min`; };
-const nSitios = (n) => `${n} sitio${n === 1 ? '' : 's'}`;
-// Color del punto según la nota: verde 8–10, amarillo 5–7, rojo menos de 5.
-const NOTA_VERDE = '#2e9e4f', NOTA_AMARILLO = '#e8a317', NOTA_ROJO = '#c8312b';
-const colorNota = (n) => (n >= 8 ? NOTA_VERDE : n >= 5 ? NOTA_AMARILLO : NOTA_ROJO);
-const textoNota = (n) => (n >= 8 || n < 5 ? '#fff' : '#1d1500');
-
-function tituloSitio(x) {
-  if (x.agua != null && x.agua <= 300) return x.s <= 6 ? 'Llano junto al agua' : 'Rellano junto al agua';
-  if (x.refugio && x.refugio.d <= 800) return `Cerca de ${x.refugio.name}`;
-  return x.s <= 6 ? 'Prado llano' : 'Rellano';
-}
-
-function plegarBusqueda() { $('buscar-cuerpo').hidden = true; $('buscar-pill').setAttribute('aria-expanded', 'false'); }
-
-function abrirSitio(n) {
-  plegarBusqueda();
-  const x = sitios.find((y) => y.n === n);
-  if (!x) return;
-  sitioSel = x;
-  map.setFilter('sitio-sel', ['==', ['get', 'n'], n]);
-  const est = C.ESTADOS[x.estado];
-  const num = $('sitio-num');
-  num.textContent = x.nota; num.style.background = colorNota(x.nota); num.style.color = textoNota(x.nota);
-  num.setAttribute('aria-label', `Nota ${x.nota} sobre 10`);
-  $('sitio-titulo').textContent = tituloSitio(x);
-  $('sitio-sub').textContent = `Nota ${x.nota}/10 · ${est.nombre}`;
-  const pt = x.partes;
-  $('sitio-nota').innerHTML = [['Norma', pt.norma, 5], ['Llano', pt.llano, 2], ['Superficie', pt.superficie, 1], ['Agua', pt.agua, 2]]
-    .map(([k, v, m]) => `<span><i style="width:${(v / m) * 100}%"></i></span><b>${esc(k)} ${v}/${m}</b>`).join('');
-  const cuarto = x.agua != null ? [fmtDist(x.agua), 'al agua'] : x.refugio ? [fmtDist(x.refugio.d), 'al refugio'] : ['—', 'agua cerca'];
-  $('sitio-datos').innerHTML = [[x.e.toLocaleString('es'), 'metros'], [`${x.s}°`, 'pendiente'], [fmtM(x.d), 'al sendero'], cuarto]
-    .map(([v, l]) => `<div><b>${esc(v)}</b><span>${esc(l)}</span></div>`).join('');
-  cerrarFicha(); $('zonas').hidden = true; $('panel-ruta').hidden = true; $('sitio').hidden = false;
-}
-function cerrarSitio() { $('sitio').hidden = true; sitioSel = null; map.setFilter('sitio-sel', ['==', ['get', 'n'], -1]); }
-
-function normativaSitio(x) {
-  const z = zonas.find((y) => y.id === x.zid), g = z.grid;
-  const i = Math.floor((x.lon - g.w) / g.dLon), j = Math.floor((x.lat - g.s) / g.dLat);
-  $('sitio').hidden = true;
-  abrirFicha(z.id, j * g.cols + i, { lng: x.lon, lat: x.lat });
-}
-
-// ---------- Ruta ----------
-async function rutaHasta(x) {
-  const z = zonas.find((y) => y.id === x.zid), c = await contextoZona(z);
-  const m = 0.03, dentro = (p) => p && p[0] > z.bbox[0] - m && p[0] < z.bbox[2] + m && p[1] > z.bbox[1] - m && p[1] < z.bbox[3] + m;
-  const calcular = (origen) => {
-    c.grafo ||= S.grafo(z.caminos, c.altura);
-    const r = S.ruta(c.grafo, origen, [x.lon, x.lat], c.altura);
-    if (r.error) { aviso(r.error); abrirSitio(x.n); return; }
-    rutaActual = { r, x, origen };
-    map.getSource('ruta').setData({ type: 'Feature', geometry: { type: 'LineString', coordinates: r.coords }, properties: {} });
-    map.getSource('salida').setData({ type: 'Feature', geometry: { type: 'Point', coordinates: origen }, properties: {} });
-    const lons = r.coords.map((p) => p[0]), lats = r.coords.map((p) => p[1]);
-    map.fitBounds([[Math.min(...lons), Math.min(...lats)], [Math.max(...lons), Math.max(...lats)]], { padding: { top: 80, bottom: Math.round(innerHeight * 0.55), left: 30, right: 30 } });
-    $('aviso').hidden = true;
-    mostrarRuta();
-  };
-  if (dentro(posicion)) calcular(posicion);
-  else {
-    eligiendoSalida = calcular;
-    $('sitio').hidden = true;
-    aviso('Toca en el mapa el punto de salida: un aparcamiento, un pueblo o un refugio. (Con tu posición GPS activada, se usa sola.)', 30000);
-  }
-}
-
-function salidaFecha() {
-  const v = $('salida').value, d = new Date();
-  if (v) { const [h, mi] = v.split(':').map(Number); d.setHours(h, mi, 0, 0); }
-  return d;
-}
-
-function mostrarRuta() {
-  plegarBusqueda();
-  const { r, x } = rutaActual;
-  const t0 = salidaFecha(), sol = C.sunTimes(t0, x.lat, x.lon);
-  const destino = sitios.find((y) => y.lon === x.lon && y.lat === x.lat);
-  $('ruta-titulo').textContent = `Ruta a ${tituloSitio(x)} · nota ${x.nota}`;
-  $('ruta-resumen').textContent = `${fmtKm(r.dist)} · +${r.subida.toLocaleString('es')} m · −${r.bajada.toLocaleString('es')} m · ${fmtHoras(r.horas)} · ocaso ${hora(sol.sunset)}`;
-  const en = S.sitiosEnRuta(r, sitios, distancia);
-  $('perfil').innerHTML = perfilSVG(r, en);
-  $('ruta-lista').innerHTML = en.length ? en.map((y) => {
-    const llegada = new Date(t0.getTime() + y.horas * 3600e3), tarde = sol.sunset && llegada > sol.sunset, est = C.ESTADOS[y.estado];
-    return `<li><button data-n="${y.n}"><span class="num" style="background:${colorNota(y.nota)};color:${textoNota(y.nota)}" aria-label="Nota ${y.nota}">${y.nota}</span>
-      <span class="txt"><b>${esc(tituloSitio(y))}</b><small>km ${y.km.toLocaleString('es', { maximumFractionDigits: 1 })} · ${y.e.toLocaleString('es')} m · llegada ${hora(llegada)}${tarde ? ' · <em>tras el ocaso</em>' : ''}</small></span>
-      <span class="est" style="color:${est.color}">${esc(est.nombre)}</span></button></li>`;
-  }).join('') : '<li class="nada">Ningún sitio a esta distancia de la ruta. Prueba a ampliarla.</li>';
-  $('sitio').hidden = true; $('panel-ruta').hidden = false;
-}
-
-function perfilSVG(r, en) {
-  const W = 354, H = 120, top = 16, bot = 104;
-  const pts = r.perfil.filter((p) => p.e != null);
-  if (pts.length < 2) return '<p class="nota">Sin datos de altitud para el perfil.</p>';
-  const D = r.dist || 1, emin = Math.min(...pts.map((p) => p.e)), emax = Math.max(...pts.map((p) => p.e)), rng = Math.max(50, emax - emin);
-  const X = (d) => (d / D) * W, Y = (e) => bot - ((e - emin) / rng) * (bot - top);
-  const linea = pts.map((p, i) => `${i ? 'L' : 'M'}${X(p.d).toFixed(1)} ${Y(p.e).toFixed(1)}`).join(' ');
-  const bandas = en.map((y) => {
-    const est = C.ESTADOS[y.estado], x0 = Math.min(W - 16, Math.max(0, X(y.km * 1000) - 8));
-    return `<rect x="${x0.toFixed(1)}" y="${top}" width="16" height="${bot - top}" fill="${colorNota(y.nota)}" opacity="0.3"></rect><text x="${(x0 + 8).toFixed(1)}" y="12" text-anchor="middle" font-size="11" font-weight="700" fill="#F5E3B3">${y.nota}</text>`;
-  }).join('');
-  return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Perfil de altitud de la ruta">${bandas}
-    <path d="${linea} L${W} ${bot} L0 ${bot} Z" fill="#262452"></path><path d="${linea}" fill="none" stroke="#E79B52" stroke-width="2.5"></path>
-    <line x1="0" y1="${bot}" x2="${W}" y2="${bot}" stroke="#2c4a66"></line>
-    <text x="0" y="118" font-size="11" fill="#b9c3cf">0 km · ${Math.round(emin).toLocaleString('es')} m</text>
-    <text x="${W}" y="118" font-size="11" fill="#b9c3cf" text-anchor="end">${fmtKm(D)} · máx. ${Math.round(emax).toLocaleString('es')} m</text></svg>`;
-}
-
-function cerrarRuta() {
-  $('panel-ruta').hidden = true;
-  map.getSource('ruta')?.setData({ type: 'FeatureCollection', features: [] });
-  map.getSource('salida')?.setData({ type: 'FeatureCollection', features: [] });
-  if (rutaActual) { const x = sitios.find((y) => y.lon === rutaActual.x.lon && y.lat === rutaActual.x.lat); if (x) abrirSitio(x.n); }
-  rutaActual = null;
-  avisoVista();
-}
-
-// ---------- Arranque ----------
-async function iniciar() {
-  rules = await (await fetch('rules.json')).json();
-  zonas = (await dbAll().catch(() => [])) || [];
-  $('fecha').value = new Date().toLocaleDateString('sv');
-  $('salida').value = new Date().toTimeString().slice(0, 5);
-  $('leyenda-lista').innerHTML = '<li class="sub">Sitios de vivac</li>'
+function leyenda() {
+  $('leyenda-lista').innerHTML = '<li class="sub">Sitios</li>'
     + [[NOTA_VERDE, 'Nota 8–10: muy bueno'], [NOTA_AMARILLO, 'Nota 5–7: válido'], [NOTA_ROJO, 'Menos de 5: solo con permiso']].map(([c, t]) => `<li><i class="punto" style="background:${c}"></i>${t}</li>`).join('')
-    + '<li class="nota-ley">El número es la nota del sitio: 5 si la norma lo permite (aprobado), y hasta 10 según lo llano, la superficie y el agua cerca. Menos de 5: solo con permiso del propietario.</li>'
-    + '<li><i class="pasillo"></i>Zona de búsqueda</li>'
+    + '<li class="nota-ley">El número es la nota: 5 si la norma lo permite, y hasta 10 según lo llano, la superficie y el agua cerca. Al alejar el mapa los sitios se agrupan; el color del grupo es el de su mejor sitio.</li>'
     + '<li><i class="zona-prohibida"></i>Prohibido dormir</li><li><i class="zona-sin-normas"></i>Sin normas cargadas</li>'
     + '<li class="sub"><label class="interruptor"><input type="checkbox" id="ver-celdas"> Normativa por celdas</label></li>'
     + Object.values(C.ESTADOS).map((e) => `<li><i style="background:${e.color}"></i>${esc(e.nombre)}</li>`).join('') + '<li><i class="tenue"></i>Terreno no apto</li>'
     + '<li class="sub">Senderos</li>'
     + ESTILO_CAMINO.slice().reverse().map((e) => `<li><i class="linea" style="border-top:3px ${e.dash ? 'dashed' : 'solid'} ${e.color}"></i>${esc(e.nombre)}</li>`).join('');
-  for (const b of document.querySelectorAll('[data-modo]')) b.setAttribute('aria-pressed', b.dataset.modo === modalidad);
-
-  const centro = JSON.parse(localGet('vista') || 'null') || { c: [11.4, 47.35], z: 10 };
-  // Página vieja en caché con código nuevo: recarga una vez para traer la página actual.
-  if (!$('motivo')) {
-    if (!sessionStorage.getItem('recargado')) { sessionStorage.setItem('recargado', '1'); location.reload(); return; }
-  } else sessionStorage.removeItem('recargado');
-  map = new maplibregl.Map({ container: 'mapa', style: ESTILO, center: centro.c, zoom: centro.z, attributionControl: { compact: true } });
-  map.addControl(new maplibregl.NavigationControl({ showCompass: true }), 'top-right');
-  const geo = new maplibregl.GeolocateControl({ positionOptions: { enableHighAccuracy: true }, trackUserLocation: true });
-  map.addControl(geo, 'top-right');
-  geo.on?.('geolocate', (p) => { posicion = [p.coords.longitude, p.coords.latitude]; });
-  map.addControl(new maplibregl.ScaleControl({ unit: 'metric' }), 'bottom-left');
-  map.on('moveend', () => { localSet('vista', JSON.stringify({ c: map.getCenter().toArray(), z: map.getZoom() })); avisoVista(); });
-
-  map.on('load', () => {
-    const primeraEtiqueta = map.getStyle().layers.find((l) => l.type === 'symbol')?.id;
-    map.addSource('dem', { type: 'raster-dem', tiles: [DEM], encoding: 'terrarium', tileSize: 256, maxzoom: 12, attribution: 'Relieve: Mapzen/AWS Terrain Tiles' });
-    map.addLayer({ id: 'sombreado', type: 'hillshade', source: 'dem', paint: { 'hillshade-exaggeration': 0.35 } }, primeraEtiqueta);
-    map.addSource('celdas', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
-    map.addLayer({
-      id: 'celdas', type: 'fill', source: 'celdas', layout: { visibility: localGet('verCeldas') === '1' ? 'visible' : 'none' },
-      paint: {
-        'fill-color': ['match', ['get', 'e'], ...Object.entries(C.ESTADOS).flatMap(([k, v]) => [k, v.color]), '#8a8f98'],
-        'fill-opacity': ['case', ['==', ['get', 'a'], 0], 0.12, 0.42],
-      },
-    }, primeraEtiqueta);
-    // Siempre visibles (salvo con la vista por celdas): rojo donde la norma lo prohíbe, gris donde no hay normas.
-    map.addLayer({
-      id: 'no-dormir', type: 'fill', source: 'celdas', filter: ['in', ['get', 'e'], ['literal', ['prohibido', 'sin_datos']]],
-      layout: { visibility: localGet('verCeldas') === '1' ? 'none' : 'visible' },
-      paint: { 'fill-color': ['match', ['get', 'e'], 'prohibido', '#c8312b', '#5d6662'], 'fill-opacity': ['match', ['get', 'e'], 'prohibido', 0.2, 0.22], 'fill-antialias': false },
-    }, primeraEtiqueta);
-    map.addLayer({ id: 'celda-sel', type: 'line', source: 'celdas', filter: ['==', ['get', 'k'], -1], paint: { 'line-color': '#111', 'line-width': 2.5 } });
-    capasSenderos(primeraEtiqueta);
-    map.addSource('pasillo', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
-    const mpp = (z) => (156543.03 * Math.cos((map.getCenter().lat * Math.PI) / 180)) / 2 ** z;
-    map.addLayer({
-      id: 'pasillo', type: 'circle', source: 'pasillo', minzoom: 11,
-      paint: {
-        'circle-radius': ['interpolate', ['exponential', 2], ['zoom'], 11, 30 / mpp(11), 20, 30 / mpp(20)],
-        'circle-color': '#262452', 'circle-opacity': 0.09, 'circle-blur': 0.6,
-      },
-    }, 'caminos-halo');
-    curvasDeNivel('sendas-base');
-    anchoPasillo();
-    map.addSource('refugios', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
-    map.addLayer({ id: 'refugios', type: 'circle', source: 'refugios', paint: { 'circle-radius': 5, 'circle-color': '#fff', 'circle-stroke-color': '#262452', 'circle-stroke-width': 2 } });
-    map.addLayer({ id: 'refugios-nombre', type: 'symbol', source: 'refugios', minzoom: 12, layout: { 'text-field': ['get', 'name'], 'text-size': 12, 'text-offset': [0, 1.1], 'text-anchor': 'top', 'text-font': ['Noto Sans Regular'] }, paint: { 'text-color': '#102336', 'text-halo-color': '#fff', 'text-halo-width': 1.5 } });
-    const vacio = { type: 'FeatureCollection', features: [] };
-    map.addSource('ruta', { type: 'geojson', data: vacio });
-    map.addLayer({ id: 'ruta-halo', type: 'line', source: 'ruta', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#102336', 'line-width': 9 } });
-    map.addLayer({ id: 'ruta', type: 'line', source: 'ruta', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#E79B52', 'line-width': 5 } });
-    map.addSource('salida', { type: 'geojson', data: vacio });
-    map.addLayer({ id: 'salida', type: 'circle', source: 'salida', paint: { 'circle-radius': 7, 'circle-color': '#F5E3B3', 'circle-stroke-color': '#102336', 'circle-stroke-width': 3 } });
-    map.addSource('sitios', { type: 'geojson', data: vacio });
-    map.addLayer({ id: 'sitio-sel', type: 'circle', source: 'sitios', filter: ['==', ['get', 'n'], -1], paint: { 'circle-radius': 22, 'circle-opacity': 0, 'circle-stroke-color': '#102336', 'circle-stroke-width': 3.5 } });
-    map.addLayer({
-      id: 'sitios', type: 'circle', source: 'sitios',
-      paint: {
-        'circle-radius': ['interpolate', ['linear'], ['zoom'], 9, 5, 12, 8, 13.5, 11, 16, 14],
-        'circle-color': ['step', ['get', 'nota'], NOTA_ROJO, 5, NOTA_AMARILLO, 8, NOTA_VERDE],
-        'circle-stroke-color': '#ffffff', 'circle-stroke-width': 2.5,
-      },
-    });
-    map.addLayer({
-      id: 'sitios-n', type: 'symbol', source: 'sitios', minzoom: 12.5,
-      layout: { 'text-field': ['to-string', ['get', 'nota']], 'text-size': 12, 'text-font': ['Noto Sans Regular'], 'text-allow-overlap': true, 'text-ignore-placement': true },
-      paint: { 'text-color': ['step', ['get', 'nota'], '#ffffff', 5, '#1d1500', 8, '#ffffff'] },
-    });
-    pintar();
-    calcularSitios();
-  });
-
-  map.on('click', (e) => {
-    if (eligiendoSalida) { const fn = eligiendoSalida; eligiendoSalida = null; fn([e.lngLat.lng, e.lngLat.lat]); return; }
-    const s = map.queryRenderedFeatures(e.point, { layers: ['sitios'] })[0];
-    if (s) { abrirSitio(s.properties.n); return; }
-    const capa = map.getLayoutProperty('celdas', 'visibility') !== 'none' ? 'celdas' : 'no-dormir';
-    const f = map.queryRenderedFeatures(e.point, { layers: [capa] }).find((x) => capa === 'celdas' || ['prohibido', 'sin_datos'].includes(x.properties.e));
-    if (f) abrirFicha(f.properties.zid, f.properties.k, e.lngLat);
-    else { cerrarFicha(); if (!$('sitio').hidden) cerrarSitio(); }
-  });
-
-  // Búsqueda: distancia y filtros
-  $('buscar-pill').addEventListener('click', () => {
-    const abierto = $('buscar-cuerpo').hidden;
-    $('buscar-cuerpo').hidden = !abierto; $('buscar-pill').setAttribute('aria-expanded', abierto);
-    avisoVista();
-  });
-  for (const id of ['dist', 'dist2']) $(id).addEventListener('input', (e) => cambiarDistancia(e.target.value));
-  for (const b of document.querySelectorAll('[data-filtro]')) b.addEventListener('click', () => {
-    const f = b.dataset.filtro;
-    if (filtros.has(f)) filtros.delete(f); else filtros.add(f);
-    b.setAttribute('aria-pressed', filtros.has(f));
-    calcularSitios();
-  });
   $('ver-celdas').checked = localGet('verCeldas') === '1';
   $('ver-celdas').addEventListener('change', (e) => {
     localSet('verCeldas', e.target.checked ? '1' : '0');
     map.setLayoutProperty('celdas', 'visibility', e.target.checked ? 'visible' : 'none');
     map.setLayoutProperty('no-dormir', 'visibility', e.target.checked ? 'none' : 'visible');
+    pintar();
   });
+}
+
+// ---------- Arranque ----------
+async function cargarDatos() {
+  try {
+    const r = await fetch(`${DATOS}sitios.json`);
+    if (!r.ok) throw new Error(r.status);
+    datos = await r.json();
+    $('cargando').hidden = true;
+  } catch {
+    datos = null;
+    $('filtros-resumen').textContent = 'Sin datos de sitios';
+    $('cargando').textContent = navigator.onLine
+      ? 'Los sitios de vivac se están calculando. Vuelve a abrir la app en un rato.'
+      : 'Sin conexión y sin datos guardados. Abre la app una vez con conexión para descargar los sitios.';
+    $('cargando').hidden = false;
+  }
+}
+
+async function iniciar() {
+  try { indexedDB.deleteDatabase('vivac'); } catch { /* zonas de la versión anterior */ }
+  // Página vieja en caché con código nuevo: recarga una vez para traer la página actual.
+  if (!$('btn-filtros')) {
+    if (!sessionStorage.getItem('recargado')) { sessionStorage.setItem('recargado', '1'); location.reload(); return; }
+  } else sessionStorage.removeItem('recargado');
+  rules = await (await fetch('rules.json')).json();
+  await cargarDatos();
+  $('fecha').value = new Date().toLocaleDateString('sv');
+  $('salida').value = new Date().toTimeString().slice(0, 5);
+  for (const b of document.querySelectorAll('[data-modo]')) b.setAttribute('aria-pressed', String(b.dataset.modo === modalidad));
+
+  const vista = leerJSON('vista', null);
+  map = new maplibregl.Map({ container: 'mapa', style: ESTILO, center: vista?.c || [12.2, 47.35], zoom: vista?.z ?? 7.2, attributionControl: { compact: true } });
+  map.addControl(new maplibregl.NavigationControl({ showCompass: true }), 'top-right');
+  const geo = new maplibregl.GeolocateControl({ positionOptions: { enableHighAccuracy: true }, trackUserLocation: true });
+  map.addControl(geo, 'top-right');
+  geo.on?.('geolocate', (p) => { posicion = [p.coords.longitude, p.coords.latitude]; });
+  map.addControl(new maplibregl.ScaleControl({ unit: 'metric' }), 'bottom-left');
+  map.on('moveend', () => {
+    localSet('vista', JSON.stringify({ c: map.getCenter().toArray(), z: map.getZoom() }));
+    clearTimeout(actualizarTeselas.t); actualizarTeselas.t = setTimeout(actualizarTeselas, 250);
+  });
+  map.on('load', () => {
+    capas();
+    leyenda();
+    aplicarFiltros();
+    actualizarTeselas();
+  });
+
+  map.on('click', async (e) => {
+    if (eligiendoSalida) { const fn = eligiendoSalida; eligiendoSalida = null; fn([e.lngLat.lng, e.lngLat.lat]); return; }
+    $('resultados').hidden = true;
+    const grupo = map.queryRenderedFeatures(e.point, { layers: ['grupos'] })[0];
+    if (grupo) {
+      const z = await map.getSource('sitios').getClusterExpansionZoom?.(grupo.properties.cluster_id).catch?.(() => null);
+      map.easeTo({ center: grupo.geometry.coordinates, zoom: Number.isFinite(z) ? z + 0.2 : map.getZoom() + 2 });
+      return;
+    }
+    const s = map.queryRenderedFeatures(e.point, { layers: ['sitios'] })[0];
+    if (s) { abrirSitio(s.properties.n); return; }
+    const capa = map.getLayoutProperty('celdas', 'visibility') !== 'none' ? 'celdas' : 'no-dormir';
+    const f = map.queryRenderedFeatures(e.point, { layers: [capa] }).find((x) => capa === 'celdas' || ['prohibido', 'sin_datos'].includes(x.properties.e));
+    if (f) abrirFicha(f.properties.zid, f.properties.k, e.lngLat);
+    else { cerrarPaneles(); cerrarSitio(); cerrarFicha(); }
+  });
+
+  // Buscador
+  $('q').addEventListener('input', (e) => { clearTimeout(buscar.t); buscar.t = setTimeout(() => buscar(e.target.value), 120); });
+  $('q').addEventListener('focus', () => { prepararIndice(); cerrarPaneles(); if ($('q').value.trim().length >= 2) buscar($('q').value); });
+  $('q').addEventListener('keydown', (e) => { if (e.key === 'Enter') { const r = $('resultados')._res; if (r?.length) irA(r[0]); } if (e.key === 'Escape') { $('resultados').hidden = true; $('q').blur(); } });
+  $('q-borrar').addEventListener('click', () => { $('q').value = ''; $('q-borrar').hidden = true; $('resultados').hidden = true; $('q').focus(); });
+  $('resultados').addEventListener('click', (e) => { const b = e.target.closest('button[data-k]'); if (b) irA($('resultados')._res[Number(b.dataset.k)]); });
+
+  // Filtros
+  $('btn-filtros').addEventListener('click', () => { if (!datos) return; $('resultados').hidden = true; cerrarPaneles('filtros'); $('filtros').hidden = !$('filtros').hidden; avisoVista(); });
+  for (const g of document.querySelectorAll('.seg[data-filtro]')) g.addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) cambiarFiltro(g.dataset.filtro, Number(b.dataset.v)); });
+  $('filtros-ver').addEventListener('click', () => { $('filtros').hidden = true; avisoVista(); });
+  $('filtros-reset').addEventListener('click', () => { filtro = { ...FILTRO_INICIAL, nota: 0 }; localSet('filtro', JSON.stringify(filtro)); aplicarFiltros(); });
+  $('filtros-cerrar').addEventListener('click', () => { $('filtros').hidden = true; avisoVista(); });
+
+  // Zonas
+  $('btn-zonas').addEventListener('click', listarZonas);
+  $('zonas-cerrar').addEventListener('click', () => { $('zonas').hidden = true; avisoVista(); });
+  $('zonas-orden').addEventListener('click', (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    for (const o of $('zonas-orden').children) o.setAttribute('aria-pressed', String(o === b));
+    listarZonas();
+  });
+  $('zonas-lista').addEventListener('click', (e) => { const b = e.target.closest('button[data-zona]'); if (b) abrirZona(Number(b.dataset.zona)); });
+  $('zona-cerrar').addEventListener('click', () => { $('zona').hidden = true; zonaSel = null; avisoVista(); });
+  $('zona-bajar').addEventListener('click', bajarZona);
+  $('zona-borrar').addEventListener('click', borrarZona);
+  $('zona-lista').addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-n]'); if (!b) return;
+    const x = sitios.find((y) => y.n === Number(b.dataset.n)); if (!x) return;
+    map.flyTo({ center: [x.lon, x.lat], zoom: Math.max(map.getZoom(), 14) }); abrirSitio(x.n);
+  });
+
+  // Sitio y ruta
   $('sitio-cerrar').addEventListener('click', () => { cerrarSitio(); avisoVista(); });
-  $('motivo-ir')?.addEventListener('click', irAlMasCercano);
-  $('motivo-norma')?.addEventListener('click', () => { const m = $('motivo')._ej; if (m) { $('motivo').hidden = true; abrirFicha(m.zid, m.k, m.lngLat); } });
-  $('btn-siguiente').addEventListener('click', () => {
-    if (!sitioSel || !sitios.length) return;
-    const n = (sitioSel.n % sitios.length) + 1, x = sitios.find((y) => y.n === n);
-    abrirSitio(n); map.easeTo({ center: [x.lon, x.lat] });
-  });
+  $('btn-siguiente').addEventListener('click', siguienteSitio);
   $('btn-ruta').addEventListener('click', () => sitioSel && rutaHasta(sitioSel));
-  $('btn-normativa').addEventListener('click', () => sitioSel && normativaSitio(sitioSel));
+  $('btn-normativa').addEventListener('click', async () => {
+    const x = sitioSel; if (!x) return;
+    const id = idTesela(x.lon, x.lat);
+    const z = await cargarTesela(id).catch(() => null);
+    if (!z) { abrirFichaSitio(x); return; }
+    const g = z.grid, i = Math.floor((x.lon - g.w) / g.dLon), j = Math.floor((x.lat - g.s) / g.dLat);
+    abrirFicha(id, j * g.cols + i, { lng: x.lon, lat: x.lat });
+  });
+  $('btn-copiar').addEventListener('click', async (e) => {
+    const ll = e.currentTarget.dataset.ll;
+    aviso(`Coordenadas: ${ll}`, 8000);
+    navigator.clipboard?.writeText(ll).then(() => aviso(`Coordenadas copiadas: ${ll}`, 4000), () => {});
+  });
   $('ruta-cerrar').addEventListener('click', cerrarRuta);
   $('salida').addEventListener('change', () => rutaActual && mostrarRuta());
   $('ruta-lista').addEventListener('click', (e) => {
@@ -769,32 +815,21 @@ async function iniciar() {
     const x = sitios.find((y) => y.n === Number(b.dataset.n)); if (!x) return;
     map.setFilter('sitio-sel', ['==', ['get', 'n'], x.n]); map.easeTo({ center: [x.lon, x.lat] });
   });
-
-  $('btn-preparar').addEventListener('click', prepararZona);
-  $('btn-zonas').addEventListener('click', listarZonas);
-  $('zonas-cerrar').addEventListener('click', () => { $('zonas').hidden = true; });
+  $('motivo-ir').addEventListener('click', irAlMasCercano);
+  $('motivo-norma').addEventListener('click', () => { const m = $('motivo')._ej; if (m) abrirFicha(m.zid, m.k, m.lngLat); });
   $('ficha-cerrar').addEventListener('click', cerrarFicha);
-  $('fecha').addEventListener('change', () => { if (sel) abrirFicha(sel.zid, sel.k, sel.lngLat); });
+  $('fecha').addEventListener('change', refrescarFicha);
   $('btn-leyenda').addEventListener('click', () => { const l = $('leyenda'); l.hidden = !l.hidden; });
   for (const b of document.querySelectorAll('[data-modo]')) b.addEventListener('click', () => {
     modalidad = b.dataset.modo; localSet('modalidad', modalidad);
-    for (const o of document.querySelectorAll('[data-modo]')) o.setAttribute('aria-pressed', o === b);
-    pintar(); calcularSitios(); if (sel) abrirFicha(sel.zid, sel.k, sel.lngLat);
+    for (const o of document.querySelectorAll('[data-modo]')) o.setAttribute('aria-pressed', String(o === b));
+    pintar(); aplicarFiltros(); refrescarFicha();
   });
-  $('zonas-lista').addEventListener('click', async (e) => {
-    const b = e.target.closest('button'); if (!b) return;
-    const z = zonas.find((x) => x.id === b.dataset.id); if (!z) return;
-    if (b.classList.contains('zona-ir')) { $('zonas').hidden = true; map.fitBounds([[z.bbox[0], z.bbox[1]], [z.bbox[2], z.bbox[3]]], { padding: 20 }); }
-    else if (b.classList.contains('zona-borrar')) {
-      if (b.dataset.confirmar !== '1') { b.dataset.confirmar = '1'; b.textContent = '¿Seguro?'; return; }
-      await dbDel(z.id); cacheZona.delete(z.id); zonas = zonas.filter((x) => x !== z); pintar(); cerrarFicha(); cerrarSitio(); calcularSitios(); listarZonas();
-    }
-  });
-  addEventListener('online', () => $('offline').hidden = true);
-  addEventListener('offline', () => $('offline').hidden = false);
+  addEventListener('online', () => { $('offline').hidden = true; if (!datos) cargarDatos().then(() => { if (datos) { aplicarFiltros(); map.getSource('refugios')?.setData({ type: 'FeatureCollection', features: datos.refugios.map(([lon, lat, name, type]) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [lon, lat] }, properties: { name, type } })) }); } }); });
+  addEventListener('offline', () => { $('offline').hidden = false; });
   $('offline').hidden = navigator.onLine;
 
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 }
 
-iniciar().catch((e) => { console.error(e); aviso('No se pudo iniciar la app: ' + e.message); });
+iniciar().catch((e) => { console.error(e); aviso('No se pudo iniciar la app: ' + e.message, 15000); });
